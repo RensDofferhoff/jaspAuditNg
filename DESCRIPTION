@@ -1,0 +1,48 @@
+Package: jaspAuditNg
+Type: Package
+Title: NEO JASP Audit Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of jaspAudit (Classical and Bayesian
+    Audit Sampling Workflows, Planning, Selection, Evaluation, True Value
+    Estimation, Benford's Law, Repeated Values Analysis, and Algorithmic Fairness
+    Workflow and Evaluation) powered by Classic R statistical engines
+    (jfa >= 0.7.5, bstats, extraDistr, jaspStatsNg, jaspBayesNg) with automatic
+    content-addressed step caching, hybrid zero-input and D11-encoded dataset
+    support, NEO output columns/datasets, and interactive theme-free Vega-Lite v6
+    jaspGraphsNg visualizations.
+License: GPL (>= 3)
+Encoding: UTF-8
+Imports:
+    bstats,
+    extraDistr,
+    grDevices,
+    jaspBayesNg,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    jfa (>= 0.7.5),
+    stats,
+    utils
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Collate:
+    'common.R'
+    'plots.R'
+    'sampling_common.R'
+    'planning.R'
+    'selection.R'
+    'evaluation.R'
+    'workflow.R'
+    'estimation.R'
+    'benfords_law.R'
+    'number_bunching.R'
+    'fairness.R'
+    'zzz.R'
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg,
+    RensDofferhoff/jaspBayesNg
