@@ -39,6 +39,31 @@
   )
 }
 
+# Shared helper constructing a `jfa::auditPrior` object with normalized N.units
+.audit_make_jfa_prior <- function(prior_method, conf_level, materiality, expected_rate,
+                                  likelihood, N_units, ir_val, cr_val, car_val,
+                                  n_prior, x_prior, alpha_p, beta_p) {
+  nu <- if (!is.null(N_units) && length(N_units) > 0L && all(is.finite(N_units)) && sum(N_units) > 0) {
+    sum(as.numeric(N_units))
+  } else {
+    NULL
+  }
+  jfa::auditPrior(
+    method      = prior_method,
+    conf.level  = conf_level,
+    materiality = materiality,
+    expected    = as.numeric(expected_rate),
+    likelihood  = likelihood,
+    N.units     = nu,
+    ir          = ir_val,
+    cr          = cr_val * car_val,
+    n           = as.integer(n_prior),
+    x           = as.numeric(x_prior),
+    alpha       = as.numeric(alpha_p),
+    beta        = as.numeric(beta_p)
+  )
+}
+
 # ── Cached Compute Steps (Mode A BLAKE3 CAS) ─────────────────────────────────
 
 .step_audit_planning <- jaspNg::jasp_step(cache = "auto") %jasp% function(
@@ -52,50 +77,28 @@
   nu  <- if (!is.null(N_units) && is.finite(N_units) && N_units > 0) as.numeric(N_units) else NULL
 
   .audit_with_jfa_options({
-    if (!isTRUE(bayesian)) {
-      dr <- (1.0 - conf_level) / (ir_val * cr_val * car_val)
-      eff_conf <- 1.0 - dr
-      res <- jfa::planning(
-        materiality   = mat,
-        min.precision = mpr,
-        expected      = as.numeric(expected_val),
-        likelihood    = likelihood,
-        N.units       = nu,
-        conf.level    = eff_conf,
-        by            = as.integer(by_step),
-        max           = as.integer(max_n)
+    eff_conf <- if (isTRUE(bayesian)) conf_level else 1.0 - ((1.0 - conf_level) / (ir_val * cr_val * car_val))
+    prior <- if (isTRUE(bayesian)) {
+      .audit_make_jfa_prior(
+        prior_method, conf_level, mat, expected_pop_rate, likelihood, nu,
+        ir_val, cr_val, car_val, n_prior, x_prior, alpha_p, beta_p
       )
-      res$N.units <- as.numeric(N_units %||% 0)
-      res
     } else {
-      prior <- jfa::auditPrior(
-        method      = prior_method,
-        conf.level  = conf_level,
-        materiality = mat,
-        expected    = as.numeric(expected_pop_rate),
-        likelihood  = likelihood,
-        N.units     = nu,
-        ir          = ir_val,
-        cr          = cr_val * car_val,
-        n           = as.integer(n_prior),
-        x           = as.numeric(x_prior),
-        alpha       = as.numeric(alpha_p),
-        beta        = as.numeric(beta_p)
-      )
-      res <- jfa::planning(
-        materiality   = mat,
-        min.precision = mpr,
-        expected      = as.numeric(expected_val),
-        likelihood    = likelihood,
-        N.units       = nu,
-        conf.level    = conf_level,
-        prior         = prior,
-        by            = as.integer(by_step),
-        max           = as.integer(max_n)
-      )
-      res$N.units <- as.numeric(N_units %||% 0)
-      res
+      FALSE
     }
+    res <- jfa::planning(
+      materiality   = mat,
+      min.precision = mpr,
+      expected      = as.numeric(expected_val),
+      likelihood    = likelihood,
+      N.units       = nu,
+      conf.level    = eff_conf,
+      prior         = prior,
+      by            = as.integer(by_step),
+      max           = as.integer(max_n)
+    )
+    res$N.units <- as.numeric(N_units %||% 0)
+    res
   })
 }
 
@@ -107,26 +110,16 @@
   n_prior, x_prior, alpha_p, beta_p
 ) {
   df <- view$to_data_frame()
-  bv <- jaspNg::jasp_to_numeric(df[[values_col]])
+  bv <- jaspNg::jasp_coerce_numeric(df[[values_col]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
   bv <- bv[is.finite(bv)]
   N_units <- sum(bv)
   N_items <- length(bv)
   mat <- if (isTRUE(materiality_test)) as.numeric(materiality_val) else NULL
 
   .audit_with_jfa_options({
-    prior <- jfa::auditPrior(
-      method      = prior_method,
-      conf.level  = conf_level,
-      materiality = mat,
-      expected    = as.numeric(expected_pop_rate),
-      likelihood  = "binomial",
-      N.units     = N_units,
-      ir          = ir_val,
-      cr          = cr_val * car_val,
-      n           = as.integer(n_prior),
-      x           = as.numeric(x_prior),
-      alpha       = as.numeric(alpha_p),
-      beta        = as.numeric(beta_p)
+    prior <- .audit_make_jfa_prior(
+      prior_method, conf_level, mat, expected_pop_rate, "binomial", N_units,
+      ir_val, cr_val, car_val, n_prior, x_prior, alpha_p, beta_p
     )
     a0 <- prior$description$alpha
     b0 <- prior$description$beta
@@ -256,11 +249,9 @@
       for (i in seq_along(liks)) {
         jaspNg::jasp_check_cancelled()
         pr <- if (isTRUE(bayesian)) {
-          jfa::auditPrior(
-            conf.level = conf_level, materiality = mat, expected = expected_pop_rate,
-            likelihood = liks[i], N.units = nu, ir = ir_val, cr = cr_val * car_val,
-            method = prior_method, n = as.integer(n_prior), x = as.numeric(x_prior),
-            alpha = as.numeric(alpha_p), beta = as.numeric(beta_p)
+          .audit_make_jfa_prior(
+            prior_method, conf_level, mat, expected_pop_rate, liks[i], nu,
+            ir_val, cr_val, car_val, n_prior, x_prior, alpha_p, beta_p
           )
         } else {
           FALSE
@@ -279,11 +270,9 @@
     # 2. Across expected errors (0, 1, 2, 3)
     err_res <- tryCatch({
       pr <- if (isTRUE(bayesian)) {
-        jfa::auditPrior(
-          conf.level = conf_level, materiality = mat, expected = expected_pop_rate,
-          likelihood = likelihood, N.units = nu, ir = ir_val, cr = cr_val * car_val,
-          method = prior_method, n = as.integer(n_prior), x = as.numeric(x_prior),
-          alpha = as.numeric(alpha_p), beta = as.numeric(beta_p)
+        .audit_make_jfa_prior(
+          prior_method, conf_level, mat, expected_pop_rate, likelihood, nu,
+          ir_val, cr_val, car_val, n_prior, x_prior, alpha_p, beta_p
         )
       } else {
         FALSE
@@ -310,7 +299,7 @@
   df <- view$to_data_frame()
   keep <- !is.na(df[[id_col]])
   if (!.audit_null_or_empty(values_col)) {
-    bv_raw <- jaspNg::jasp_to_numeric(df[[values_col]])
+    bv_raw <- jaspNg::jasp_coerce_numeric(df[[values_col]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
     keep <- keep & is.finite(bv_raw)
   }
   df <- df[keep, , drop = FALSE]
@@ -318,15 +307,16 @@
   n_unique <- length(unique(as.character(df[[id_col]])))
 
   if (!.audit_null_or_empty(values_col)) {
-    bv <- jaspNg::jasp_to_numeric(df[[values_col]])
+    bv <- jaspNg::jasp_coerce_numeric(df[[values_col]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
+    ms <- jaspStatsNg::js_safe_mean_and_std(bv)
     qs <- as.numeric(stats::quantile(bv, probs = c(0.25, 0.50, 0.75), na.rm = TRUE, names = FALSE))
     list(
       N.items        = n_items,
       N.items.unique = n_unique,
       N.units        = sum(bv),
       N.units.abs    = sum(abs(bv)),
-      mean           = mean(bv),
-      sd             = if (length(bv) > 1L) stats::sd(bv) else NA_real_,
+      mean           = ms$mean,
+      sd             = ms$sd,
       quantile       = qs,
       values         = bv
     )
@@ -376,8 +366,8 @@
   rnk_s <- if (!.audit_null_or_empty(rank_col)) unname(amap$to_safe[rank_col]) else NULL
 
   safe_df[[id_s]] <- as.character(safe_df[[id_s]])
-  if (!is.null(val_s)) safe_df[[val_s]] <- jaspNg::jasp_to_numeric(safe_df[[val_s]])
-  if (!is.null(rnk_s)) safe_df[[rnk_s]] <- jaspNg::jasp_to_numeric(safe_df[[rnk_s]])
+  if (!is.null(val_s)) safe_df[[val_s]] <- jaspNg::jasp_coerce_numeric(safe_df[[val_s]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
+  if (!is.null(rnk_s)) safe_df[[rnk_s]] <- jaspNg::jasp_coerce_numeric(safe_df[[rnk_s]], label = rank_col, allow_na = TRUE, allow_inf = TRUE)
 
   eff_units <- if (identical(units, "values") && !is.null(val_s)) "values" else "items"
   N_units <- if (identical(eff_units, "items")) nrow(safe_df) else sum(safe_df[[val_s]])
@@ -506,20 +496,9 @@
   build_prior <- function(N_u, lik) {
     if (!isTRUE(bayesian)) return(FALSE)
     exp_rate <- if (prior_method %in% c("impartial", "arm")) as.numeric(expected_val) else 0.0
-    nu <- if (!is.null(N_u) && length(N_u) > 0L && all(is.finite(N_u)) && sum(N_u) > 0) sum(N_u) else NULL
-    jfa::auditPrior(
-      method      = prior_method,
-      conf.level  = eff_conf,
-      materiality = mat,
-      expected    = exp_rate,
-      likelihood  = lik,
-      N.units     = nu,
-      ir          = ir_val,
-      cr          = cr_val * car_val,
-      n           = as.integer(n_prior),
-      x           = as.numeric(x_prior),
-      alpha       = as.numeric(alpha_p),
-      beta        = as.numeric(beta_p)
+    .audit_make_jfa_prior(
+      prior_method, eff_conf, mat, exp_rate, lik, N_u,
+      ir_val, cr_val, car_val, n_prior, x_prior, alpha_p, beta_p
     )
   }
 
@@ -566,7 +545,7 @@
   N_units <- as.numeric(N_units_in %||% 0)
   if (identical(data_type, "pdata")) {
     if (!.audit_null_or_empty(values_col)) {
-      bv_pop <- jaspNg::jasp_to_numeric(df_full[[values_col]])
+      bv_pop <- jaspNg::jasp_coerce_numeric(df_full[[values_col]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
       if (!.audit_null_or_empty(stratum_col)) {
         st_pop <- jaspNg::jasp_to_factor(df_full[[stratum_col]])
         ok_p <- is.finite(bv_pop) & !is.na(st_pop)
@@ -593,11 +572,11 @@
   }
   df <- df_full[keep, , drop = FALSE]
   if (!.audit_null_or_empty(times_col)) {
-    tv <- jaspNg::jasp_to_numeric(df[[times_col]])
+    tv <- jaspNg::jasp_coerce_numeric(df[[times_col]], label = times_col, allow_na = TRUE, allow_inf = TRUE)
     df <- df[is.finite(tv) & tv > 0, , drop = FALSE]
   }
   if (isTRUE(critical_negative) && identical(critical_action, "remove") && !.audit_null_or_empty(values_col)) {
-    bv_tmp <- jaspNg::jasp_to_numeric(df[[values_col]])
+    bv_tmp <- jaspNg::jasp_coerce_numeric(df[[values_col]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
     df <- df[is.finite(bv_tmp) & bv_tmp >= 0, , drop = FALSE]
   }
   if (nrow(df) < 1L) stop("No valid audited observations found in the sample.", call. = FALSE)
@@ -615,9 +594,9 @@
   str_s  <- if (!.audit_null_or_empty(stratum_col)) unname(amap$to_safe[stratum_col]) else NULL
 
   safe_df[[id_s]]  <- as.character(safe_df[[id_s]])
-  safe_df[[aud_s]] <- jaspNg::jasp_to_numeric(safe_df[[aud_s]])
-  if (!is.null(val_s)) safe_df[[val_s]] <- jaspNg::jasp_to_numeric(safe_df[[val_s]])
-  if (!is.null(tms_s)) safe_df[[tms_s]] <- jaspNg::jasp_to_numeric(safe_df[[tms_s]])
+  safe_df[[aud_s]] <- jaspNg::jasp_coerce_numeric(safe_df[[aud_s]], label = values_audit_col, allow_na = TRUE, allow_inf = TRUE)
+  if (!is.null(val_s)) safe_df[[val_s]] <- jaspNg::jasp_coerce_numeric(safe_df[[val_s]], label = values_col, allow_na = TRUE, allow_inf = TRUE)
+  if (!is.null(tms_s)) safe_df[[tms_s]] <- jaspNg::jasp_coerce_numeric(safe_df[[tms_s]], label = times_col, allow_na = TRUE, allow_inf = TRUE)
   if (!is.null(str_s)) safe_df[[str_s]] <- jaspNg::jasp_to_factor(safe_df[[str_s]])
 
   is_binary <- identical(annotation_mode, "binary") ||
@@ -826,7 +805,7 @@
   if (length(t_nz) < 3L) {
     return(list(n = length(t_nz), ok = FALSE, reason = if (length(t_nz) == 0L) "no_misstatements" else "too_few"))
   }
-  .audit_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     ct <- stats::cor.test(x = bv_nz, y = t_nz, alternative = "less", method = "pearson", conf.level = conf_level)
     bt <- bstats::bcor.test(x = bv_nz, y = t_nz, alternative = "less", method = "pearson")
     list(
@@ -873,10 +852,12 @@
           jaspNg::jasp_col("cr",  "Control risk",    "percent"),
           jaspNg::jasp_col("car", "Analytical risk", "percent")
         ),
-        rows = list(
-          list(category = "High",   ir = 1.00, cr = 1.00, car = 1.00),
-          list(category = "Medium", ir = 0.63, cr = 0.52, car = 0.50),
-          list(category = "Low",    ir = 0.40, cr = 0.34, car = 0.25)
+        rows = data.frame(
+          category = c("High", "Medium", "Low"),
+          ir       = c(1.00, 0.63, 0.40),
+          cr       = c(1.00, 0.52, 0.34),
+          car      = c(1.00, 0.50, 0.25),
+          stringsAsFactors = FALSE
         ),
         footnotes = c(sprintf("Selected: IR = %s, CR = %s, CAR = %s.", opts$ir, opts$cr, opts$car))
       )
@@ -931,47 +912,23 @@
     jaspNg::jasp_col("precision", "Precision", "number")
   ))
 
-  make_row <- function(lbl, form, st_obj, hyp_obj, is_shift = FALSE, pr_st = NULL, pr_h = NULL) {
-    r <- if (!is_shift) {
-      list(
-        v         = lbl,
-        form      = form,
-        mean      = .audit_safe_num(st_obj$mean),
-        median    = .audit_safe_num(st_obj$median),
-        mode      = .audit_safe_num(st_obj$mode),
-        bound     = .audit_safe_num(st_obj$ub),
-        precision = .audit_safe_num(st_obj$precision)
-      )
-    } else {
-      list(
-        v         = lbl,
-        form      = "",
-        mean      = .audit_safe_num(st_obj$mean - pr_st$mean),
-        median    = .audit_safe_num(st_obj$median - pr_st$median),
-        mode      = .audit_safe_num(st_obj$mode - pr_st$mode),
-        bound     = .audit_safe_num(st_obj$ub - pr_st$ub),
-        precision = NULL
-      )
-    }
-    if (include_hyp) {
-      if (!is_shift) {
-        r$hMin  <- .audit_safe_num(hyp_obj$p.h1)
-        r$hPlus <- .audit_safe_num(hyp_obj$p.h0)
-        r$odds  <- .audit_safe_num(hyp_obj$odds.h1)
-      } else {
-        r$hMin  <- .audit_safe_num(hyp_obj$p.h1 / pr_h$p.h1)
-        r$hPlus <- .audit_safe_num(hyp_obj$p.h0 / pr_h$p.h0)
-        r$odds  <- .audit_safe_num(hyp_obj$bf.h1)
-      }
-    }
-    r
-  }
-
-  rows <- list(
-    make_row("Prior",     form_pr, prior$statistics, prior$hypotheses, FALSE),
-    make_row("Posterior", form_po, post$statistics,  post$hypotheses,  FALSE),
-    make_row("Shift",     "",      post$statistics,  post$hypotheses,  TRUE, prior$statistics, prior$hypotheses)
+  pr_st <- prior$statistics; po_st <- post$statistics
+  pr_h  <- prior$hypotheses; po_h  <- post$hypotheses
+  rows_df <- data.frame(
+    v         = c("Prior", "Posterior", "Shift"),
+    form      = c(form_pr, form_po, ""),
+    mean      = jaspNg::jasp_cell_num(c(pr_st$mean, po_st$mean, po_st$mean - pr_st$mean)),
+    median    = jaspNg::jasp_cell_num(c(pr_st$median, po_st$median, po_st$median - pr_st$median)),
+    mode      = jaspNg::jasp_cell_num(c(pr_st$mode, po_st$mode, po_st$mode - pr_st$mode)),
+    bound     = jaspNg::jasp_cell_num(c(pr_st$ub, po_st$ub, po_st$ub - pr_st$ub)),
+    precision = jaspNg::jasp_cell_num(c(pr_st$precision, po_st$precision, NA_real_)),
+    stringsAsFactors = FALSE
   )
+  if (include_hyp) {
+    rows_df$hMin  <- jaspNg::jasp_cell_num(c(pr_h$p.h1, po_h$p.h1, po_h$p.h1 / pr_h$p.h1))
+    rows_df$hPlus <- jaspNg::jasp_cell_num(c(pr_h$p.h0, po_h$p.h0, po_h$p.h0 / pr_h$p.h0))
+    rows_df$odds  <- jaspNg::jasp_cell_num(c(pr_h$odds.h1, po_h$odds.h1, po_h$bf.h1))
+  }
 
   fn <- character(0)
   if (include_hyp && !is.null(state$materiality) && is.finite(state$materiality)) {
@@ -992,7 +949,7 @@
     "prior_posterior_table",
     title,
     columns   = cols,
-    rows      = rows,
+    rows      = rows_df,
     footnotes = if (length(fn) > 0L) fn else NULL
   )
 }
@@ -1195,15 +1152,15 @@
     ))
 
     row <- list(label = "Value")
-    if (isTRUE(opts$materiality_test)) row$materiality <- .audit_safe_num(mat_val)
-    if (isTRUE(opts$min_precision_test)) row$precision <- .audit_safe_num(opts$min_precision_rel_val)
+    if (isTRUE(opts$materiality_test)) row$materiality <- jaspNg::jasp_cell_num(mat_val)
+    if (isTRUE(opts$min_precision_test)) row$precision <- jaspNg::jasp_cell_num(opts$min_precision_rel_val)
     if (isTRUE(opts$materiality_test) && identical(opts$prior_method, "arm")) {
-      row$ir  <- .audit_safe_num(risks$ir)
-      row$cr  <- .audit_safe_num(risks$cr)
-      row$car <- .audit_safe_num(risks$car)
-      row$dr  <- .audit_safe_num(risks$dr)
+      row$ir  <- jaspNg::jasp_cell_num(risks$ir)
+      row$cr  <- jaspNg::jasp_cell_num(risks$cr)
+      row$car <- jaspNg::jasp_cell_num(risks$car)
+      row$dr  <- jaspNg::jasp_cell_num(risks$dr)
     } else {
-      row$ar <- .audit_safe_num(risks$ar)
+      row$ar <- jaspNg::jasp_cell_num(risks$ar)
     }
 
     fns <- character(0)
@@ -1215,9 +1172,9 @@
       row$x <- if (identical(opts$expected_type, "expected_all")) {
         sprintf("0 - %d", as.integer(plan_state$n))
       } else {
-        .audit_safe_num(plan_state$x)
+        jaspNg::jasp_cell_num(plan_state$x)
       }
-      row$n <- .audit_safe_int(plan_state$n)
+      row$n <- jaspNg::jasp_cell_int(plan_state$n)
       if (!isTRUE(bayesian)) {
         fns <- c(fns, switch(opts$likelihood,
           "poisson"        = sprintf("The minimum sample size is based on the Poisson distribution (\u03bb = %.4f).", (plan_state$materiality %||% 0) * plan_state$n),
@@ -1429,8 +1386,8 @@
       jaspNg::jasp_col("items", "No. items", "int")
     )
     sum_row <- list(
-      size  = .audit_safe_int(sel_state$n.units),
-      items = .audit_safe_int(sel_state$n.items)
+      size  = jaspNg::jasp_cell_int(sel_state$n.units),
+      items = jaspNg::jasp_cell_int(sel_state$n.items)
     )
     if (identical(eff_units, "values") && !.audit_null_or_empty(values_col)) {
       sel_val <- sum(abs(as.numeric(sel_state$sample[[values_col]])), na.rm = TRUE)
@@ -1438,13 +1395,13 @@
         jaspNg::jasp_col("value",      "Selection value",       "number"),
         jaspNg::jasp_col("percentage", "% of population value", "percent")
       ))
-      sum_row$value      <- .audit_safe_num(sel_val)
-      sum_row$percentage <- .audit_safe_num(if (sel_state$N.units > 0) sel_val / sel_state$N.units else NA_real_)
+      sum_row$value      <- jaspNg::jasp_cell_num(sel_val)
+      sum_row$percentage <- jaspNg::jasp_cell_num(if (sel_state$N.units > 0) sel_val / sel_state$N.units else NA_real_)
     } else {
       sum_cols <- c(sum_cols, list(
         jaspNg::jasp_col("percentage", "% of population size", "percent")
       ))
-      sum_row$percentage <- .audit_safe_num(if (sel_state$N.units > 0) sel_state$n.units / sel_state$N.units else NA_real_)
+      sum_row$percentage <- jaspNg::jasp_cell_num(if (sel_state$N.units > 0) sel_state$n.units / sel_state$N.units else NA_real_)
     }
 
     fn_sel <- switch(sel_state$method,
@@ -1480,13 +1437,15 @@
           jaspNg::jasp_col("value",      "Selection value",  "number"),
           jaspNg::jasp_col("percentage", "% of total value", "percent")
         ),
-        rows = list(
-          list(stratum = "Total",         N_items = iv$N_items_total, N_units = iv$N_units_total,
-               n_items = iv$n_items_total, n_units = iv$n_units_total, value = iv$val_total, percentage = iv$pct_total),
-          list(stratum = "Top stratum",   N_items = iv$N_items_top,   N_units = iv$N_units_top,
-               n_items = iv$n_items_top,   n_units = iv$n_units_top,   value = iv$val_top,   percentage = iv$pct_top),
-          list(stratum = "Bottom stratum", N_items = iv$N_items_bot,  N_units = iv$N_units_bot,
-               n_items = iv$n_items_bot,   n_units = iv$n_units_bot,   value = iv$val_bot,   percentage = iv$pct_bot)
+        rows = data.frame(
+          stratum    = c("Total", "Top stratum", "Bottom stratum"),
+          N_items    = jaspNg::jasp_cell_int(c(iv$N_items_total, iv$N_items_top, iv$N_items_bot)),
+          N_units    = jaspNg::jasp_cell_num(c(iv$N_units_total, iv$N_units_top, iv$N_units_bot)),
+          n_items    = jaspNg::jasp_cell_int(c(iv$n_items_total, iv$n_items_top, iv$n_items_bot)),
+          n_units    = jaspNg::jasp_cell_int(c(iv$n_units_total, iv$n_units_top, iv$n_units_bot)),
+          value      = jaspNg::jasp_cell_num(c(iv$val_total,     iv$val_top,     iv$val_bot)),
+          percentage = jaspNg::jasp_cell_num(c(iv$pct_total,     iv$pct_top,     iv$pct_bot)),
+          stringsAsFactors = FALSE
         ),
         footnotes = c(sprintf("The top stratum consists of all items with a book value larger than %s interval.", iv_fac))
       )
@@ -1506,16 +1465,17 @@
         vlbl <- .audit_disp(data, vc)
         if (is.numeric(vec)) {
           vv <- vec[is.finite(vec)]
+          ms <- jaspStatsNg::js_safe_mean_and_std(vv)
           d_rows[[length(d_rows) + 1L]] <- list(
             name    = vlbl,
             cases   = length(vv),
-            mean    = if (length(vv) > 0L) mean(vv) else NULL,
-            median  = if (length(vv) > 0L) stats::median(vv) else NULL,
-            sd      = if (length(vv) > 1L) stats::sd(vv) else NULL,
-            var     = if (length(vv) > 1L) stats::var(vv) else NULL,
-            range   = if (length(vv) > 0L) max(vv) - min(vv) else NULL,
-            minimum = if (length(vv) > 0L) min(vv) else NULL,
-            maximum = if (length(vv) > 0L) max(vv) else NULL
+            mean    = jaspNg::jasp_cell_num(ms$mean),
+            median  = if (length(vv) > 0L) jaspNg::jasp_cell_num(stats::median(vv)) else NULL,
+            sd      = jaspNg::jasp_cell_num(ms$sd),
+            var     = jaspNg::jasp_cell_num(jaspStatsNg::js_safe_var(vv)),
+            range   = if (length(vv) > 0L) jaspNg::jasp_cell_num(max(vv) - min(vv)) else NULL,
+            minimum = if (length(vv) > 0L) jaspNg::jasp_cell_num(min(vv)) else NULL,
+            maximum = if (length(vv) > 0L) jaspNg::jasp_cell_num(max(vv)) else NULL
           )
         } else {
           d_rows[[length(d_rows) + 1L]] <- list(
@@ -1560,37 +1520,35 @@
         jaspNg::jasp_col("row",      "Row",      "int"),
         jaspNg::jasp_col("selected", "Selected", "int")
       )
-      col_keys <- character(length(disp_cols))
+      t_df <- data.frame(
+        row      = jaspNg::jasp_cell_int(samp_df$row),
+        selected = jaspNg::jasp_cell_int(samp_df$times),
+        stringsAsFactors = FALSE
+      )
       for (i in seq_along(disp_cols)) {
         cn <- disp_cols[i]
         ck <- paste0("col_", i)
-        col_keys[i] <- ck
-        ct <- if (identical(cn, values_col) || identical(cn, rank_col) || is.numeric(samp_df[[cn]])) "number" else "string"
-        t_cols[[length(t_cols) + 1L]] <- jaspNg::jasp_col(ck, .audit_disp(data, cn), ct)
+        vec <- samp_df[[cn]]
+        is_num <- identical(cn, values_col) || identical(cn, rank_col) || is.numeric(vec)
+        t_cols[[length(t_cols) + 1L]] <- jaspNg::jasp_col(ck, .audit_disp(data, cn), if (is_num) "number" else "string")
+        t_df[[ck]] <- if (is_num) jaspNg::jasp_cell_num(vec) else as.character(vec)
       }
-      t_rows <- lapply(seq_len(nrow(samp_df)), function(ri) {
-        r <- list(row = as.integer(samp_df$row[ri]), selected = as.integer(samp_df$times[ri]))
-        for (i in seq_along(disp_cols)) {
-          val <- samp_df[[disp_cols[i]]][ri]
-          r[[col_keys[i]]] <- if (is.numeric(val)) .audit_safe_num(val) else as.character(val)
-        }
-        r
-      })
-      sec$table("selection_sample_table", "Selected Items", columns = t_cols, rows = t_rows)
+      sec$table("selection_sample_table", "Selected Items", columns = t_cols, rows = t_df)
     }
   })
 
   # Emit NEO output_column / output_dataset for standalone auditSelection
   if (!isTRUE(workflow)) {
-    ind_name <- trimws(as.character(opts$name_indicator %||% ""))
+    ind_name <- jaspNg::jasp_cell_str(opts$name_indicator, default = "")
     if (nzchar(ind_name)) {
-      report$output_column(
+      jaspNg::jasp_emit_output_column(
+        report      = report,
+        target      = data,
         key         = "selection_indicator",
         name        = ind_name,
         values      = as.integer(sel_state$indicator_vec),
-        target      = data,
-        column_type = "ordinal",
         row_ids     = sel_state$base_row_ids,
+        column_type = "ordinal",
         description = sprintf("Audit selection count (%s %s, n = %d)", sel_state$method, eff_units, sel_state$n.units)
       )
     }
@@ -1614,8 +1572,7 @@
         add_cols
       ))
       for (cn in export_cols) {
-        lbl <- .audit_disp(data, cn)
-        if (!nzchar(lbl)) lbl <- cn
+        lbl <- jaspNg::jasp_cell_str(.audit_disp(data, cn), default = cn)
         if (lbl %in% names(out_df)) lbl <- paste0(lbl, "_col")
         vec <- samp_df[[cn]]
         out_df[[lbl]] <- vec
@@ -1624,8 +1581,7 @@
       out_df$auditResult <- rep(NA_real_, nrow(out_df))
       out_types[["auditResult"]] <- "scale"
 
-      ds_title <- trimws(as.character(opts$export_sample_title %||% ""))
-      if (!nzchar(ds_title)) ds_title <- "Audit Sample"
+      ds_title <- jaspNg::jasp_cell_str(opts$export_sample_title, default = "Audit Sample")
 
       report$output_dataset(
         key          = "exported_audit_sample",
@@ -1666,7 +1622,7 @@
   pop_units_est <- N_units_in
   if (identical(data_type, "pdata") && !is.null(data) && !.audit_null_or_empty(id_col)) {
     if (!.audit_null_or_empty(val_col) && (val_col %in% data$columns)) {
-      vtmp <- jaspNg::jasp_to_numeric(data$select(val_col)$to_data_frame()[[val_col]])
+      vtmp <- jaspNg::jasp_coerce_numeric(data$select(val_col)$to_data_frame()[[val_col]], label = val_col, allow_na = TRUE, allow_inf = TRUE)
       pop_units_est <- sum(vtmp[is.finite(vtmp)])
     } else if (id_col %in% data$columns) {
       pop_units_est <- as.numeric(data$num_rows)
@@ -1888,36 +1844,36 @@
 
     row <- list(
       label     = "Value",
-      n         = .audit_safe_int(ev$n),
-      x         = .audit_safe_int(ev$x),
-      t         = .audit_safe_num(if (identical(opts$display, "percent") && ev$n > 0) ev$t / ev$n else ev$t),
-      mle       = .audit_safe_num(conv_val(ev$mle)),
-      precision = .audit_safe_num(conv_val(ev$precision))
+      n         = jaspNg::jasp_cell_int(ev$n),
+      x         = jaspNg::jasp_cell_int(ev$x),
+      t         = jaspNg::jasp_cell_num(if (identical(opts$display, "percent") && ev$n > 0) ev$t / ev$n else ev$t),
+      mle       = jaspNg::jasp_cell_num(conv_val(ev$mle)),
+      precision = jaspNg::jasp_cell_num(conv_val(ev$precision))
     )
     if (isTRUE(opts$materiality_test)) {
-      row$materiality <- .audit_safe_num(if (is_amount) mat_val * N_u else mat_val)
+      row$materiality <- jaspNg::jasp_cell_num(if (is_amount) mat_val * N_u else mat_val)
       if (isTRUE(workflow) && isTRUE(opts$overall_materiality)) {
         ov_v <- if (identical(opts$overall_materiality_type, "overallMaterialityAbsolute")) {
           if (is_amount) opts$overall_materiality_amount else if (N_u > 0) opts$overall_materiality_amount / N_u else NA_real_
         } else {
           if (is_amount) opts$overall_materiality_percentage * N_u else opts$overall_materiality_percentage
         }
-        row$overall <- .audit_safe_num(ov_v)
+        row$overall <- jaspNg::jasp_cell_num(ov_v)
       }
     }
     if (isTRUE(opts$min_precision_test)) {
-      row$min_precision <- .audit_safe_num(if (is_amount) opts$min_precision_rel_val * N_u else opts$min_precision_rel_val)
+      row$min_precision <- jaspNg::jasp_cell_num(if (is_amount) opts$min_precision_rel_val * N_u else opts$min_precision_rel_val)
     }
     if (identical(opts$area, "less") || identical(opts$area, "two.sided")) {
-      row$ub <- .audit_safe_num(conv_val(ev$ub))
+      row$ub <- jaspNg::jasp_cell_num(conv_val(ev$ub))
     }
     if (identical(opts$area, "greater") || identical(opts$area, "two.sided")) {
-      row$lb <- .audit_safe_num(conv_val(ev$lb))
+      row$lb <- jaspNg::jasp_cell_num(conv_val(ev$lb))
     }
     if (!isTRUE(bayesian) && isTRUE(opts$materiality_test) && opts$method %in% c("poisson", "binomial", "hypergeometric")) {
-      row$p <- .audit_safe_num(ev$p.value)
+      row$p <- jaspNg::jasp_cell_num(ev$p.value)
     } else if (isTRUE(bayesian) && isTRUE(opts$materiality_test)) {
-      row$bf <- .audit_safe_num(ev$posterior$hypotheses$bf.h1)
+      row$bf <- jaspNg::jasp_cell_num(ev$posterior$hypotheses$bf.h1)
     }
 
     sec$table(
@@ -1950,25 +1906,23 @@
         ))
       }
       st_cols <- c(st_cols, list(jaspNg::jasp_col("precision", "Precision", "number")))
-      st_rows <- lapply(seq_len(nrow(st_df)), function(i) {
-        r <- list(
-          stratum   = rownames(st_df)[i],
-          n         = .audit_safe_int(st_df$n[i]),
-          k         = .audit_safe_int(st_df$x[i]),
-          t         = .audit_safe_num(st_df$t[i]),
-          mle       = .audit_safe_num(st_df$mle[i]),
-          precision = .audit_safe_num(st_df$precision[i])
-        )
-        if (identical(opts$area, "two.sided") || identical(opts$area, "greater")) r$lb <- .audit_safe_num(st_df$lb[i])
-        if (identical(opts$area, "two.sided") || identical(opts$area, "less")) r$ub <- .audit_safe_num(st_df$ub[i])
-        r
-      })
+      st_out <- data.frame(
+        stratum = rownames(st_df),
+        n       = jaspNg::jasp_cell_int(st_df$n),
+        k       = jaspNg::jasp_cell_int(st_df$x),
+        t       = jaspNg::jasp_cell_num(st_df$t),
+        mle     = jaspNg::jasp_cell_num(st_df$mle),
+        stringsAsFactors = FALSE
+      )
+      if (identical(opts$area, "two.sided") || identical(opts$area, "greater")) st_out$lb <- jaspNg::jasp_cell_num(st_df$lb)
+      if (identical(opts$area, "two.sided") || identical(opts$area, "less"))    st_out$ub <- jaspNg::jasp_cell_num(st_df$ub)
+      st_out$precision <- jaspNg::jasp_cell_num(st_df$precision)
       pool_fn <- if (isTRUE(bayesian) && isTRUE(opts$pooling)) {
         "Information is shared between the strata in the population."
       } else {
         "The strata in the population are assumed to be independent."
       }
-      sec$table("stratum_summary", "Stratum Evaluation Summary", columns = st_cols, rows = st_rows, footnotes = c(pool_fn))
+      sec$table("stratum_summary", "Stratum Evaluation Summary", columns = st_cols, rows = st_out, footnotes = c(pool_fn))
     }
 
     # Misstated Items Table
@@ -1996,32 +1950,19 @@
         sec$table("taints_table", "Misstated Items", columns = t_cols, rows = list(),
                   footnotes = c("No misstatements were identified in the sample."))
       } else {
-        t_rows <- lapply(seq_len(nrow(errs)), function(i) {
-          r <- list(id = as.character(errs$id[i]))
-          if ("values" %in% names(errs)) r$values <- .audit_safe_num(errs$values[i])
-          if (!is_bin) {
-            d_i <- errs$values[i] - errs$values_audit[i]
-            r$values_audit <- .audit_safe_num(errs$values_audit[i])
-            r$diff         <- .audit_safe_num(d_i)
-            r$taint        <- .audit_safe_num(if (errs$values[i] != 0) d_i / errs$values[i] else NA_real_)
-          } else {
-            r$taint <- .audit_safe_num(errs$values_audit[i])
-          }
-          r$times <- paste0("x", errs$times[i])
-          r
-        })
-        tot_r <- list(id = "Total", times = "")
-        if ("values" %in% names(errs)) tot_r$values <- NULL
+        t_df <- data.frame(id = c(as.character(errs$id), "Total"), stringsAsFactors = FALSE)
+        if ("values" %in% names(errs)) t_df$values <- jaspNg::jasp_cell_num(c(errs$values, NA_real_))
         if (!is_bin) {
-          diffs <- errs$values - errs$values_audit
-          tot_r$values_audit <- NULL
-          tot_r$diff         <- .audit_safe_num(sum(diffs))
-          tot_r$taint        <- .audit_safe_num(sum((diffs / errs$values) * errs$times))
+          diffs  <- errs$values - errs$values_audit
+          taints <- ifelse(errs$values != 0, diffs / errs$values, NA_real_)
+          t_df$values_audit <- jaspNg::jasp_cell_num(c(errs$values_audit, NA_real_))
+          t_df$diff         <- jaspNg::jasp_cell_num(c(diffs, sum(diffs)))
+          t_df$taint        <- jaspNg::jasp_cell_num(c(taints, sum((diffs / errs$values) * errs$times)))
         } else {
-          tot_r$taint <- .audit_safe_num(sum(errs$values_audit * errs$times))
+          t_df$taint <- jaspNg::jasp_cell_num(c(errs$values_audit, sum(errs$values_audit * errs$times)))
         }
-        t_rows[[length(t_rows) + 1L]] <- tot_r
-        sec$table("taints_table", "Misstated Items", columns = t_cols, rows = t_rows)
+        t_df$times <- c(paste0("x", errs$times), "")
+        sec$table("taints_table", "Misstated Items", columns = t_cols, rows = t_df)
       }
     }
 
@@ -2039,7 +1980,7 @@
         jaspNg::jasp_col("correlation", "Pearson's r",    "number"),
         jaspNg::jasp_col("upperCI",     sprintf("%g%% Upper bound", round((opts$table_assumptions_confidence %||% 0.95) * 100, 2)), "number"),
         jaspNg::jasp_col("pvalue",      "p",              "pvalue"),
-        jaspNg::jasp_col("bayesfactor", "BF\u208b\u2080", "number")
+        jaspNg::jasp_col("bayesfactor", jaspBayesNg::jb_bf_header("BF10", hypothesis = "less"), "number")
       )
       ac_row <- if (isTRUE(ac$ok)) {
         list(type = "Book values - Taints", n = ac$n, correlation = ac$r,
@@ -2250,7 +2191,7 @@
               jaspNg::jasp_col("name",       "",           "string"),
               jaspNg::jasp_col("correction", "Correction", col_t)
             ),
-            rows = list(list(name = c_name, correction = .audit_safe_num(c_out))),
+            rows = list(list(name = c_name, correction = jaspNg::jasp_cell_num(c_out))),
             footnotes = c(c_fn)
           )
         }

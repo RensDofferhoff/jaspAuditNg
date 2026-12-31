@@ -24,13 +24,10 @@ AuditClassicalNumberBunchingOptions <- jaspNg::jasp_options(
   view, col, shuffle, no_samples, seed
 ) {
   df <- view$to_data_frame()
-  x <- jaspNg::jasp_to_numeric(df[[col]])
+  x <- jaspNg::jasp_coerce_numeric(df[[col]], label = col, allow_na = TRUE, allow_inf = TRUE)
   x <- x[is.finite(x)]
   if (length(x) < 2L) stop("At least 2 valid finite observations are required.", call. = FALSE)
-
-  # Fast vectorized check for at least 3 values containing decimals (matching Classic)
-  has_dec <- sum(abs(x - round(x)) > 1e-12)
-  if (has_dec < 3L) {
+  if (sum(abs(x - round(x)) > 1e-12) < 3L) {
     stop("The data must contain at least two values with decimals.", call. = FALSE)
   }
 
@@ -40,16 +37,13 @@ AuditClassicalNumberBunchingOptions <- jaspNg::jasp_options(
 
     bs_af <- as.numeric(test_af$samples)
     bs_e  <- as.numeric(test_e$samples)
-    sim_cor <- if (stats::sd(bs_af) > 0 && stats::sd(bs_e) > 0) {
+    sim_cor <- if (isTRUE(jaspStatsNg::js_safe_std(bs_af) > 0) && isTRUE(jaspStatsNg::js_safe_std(bs_e) > 0)) {
       stats::cor.test(bs_af, bs_e)
     } else {
       list(estimate = NA_real_, statistic = NA_real_, parameter = length(bs_af) - 2L, p.value = NA_real_)
     }
 
     tab <- table(x)
-    uniq_vals <- as.numeric(names(tab))
-    uniq_cnts <- as.integer(tab)
-
     list(
       N                  = as.integer(test_af$n),
       avgFrequency       = as.numeric(test_af$statistic),
@@ -68,10 +62,10 @@ AuditClassicalNumberBunchingOptions <- jaspNg::jasp_options(
         parameter = unname(as.integer(sim_cor$parameter)),
         p.value   = unname(as.numeric(sim_cor$p.value))
       ),
-      bsAvgFreq          = bs_af,
-      bsEntropy          = bs_e,
-      uniqueValues       = uniq_vals,
-      uniqueCounts       = uniq_cnts
+      bsAvgFreq    = bs_af,
+      bsEntropy    = bs_e,
+      uniqueValues = as.numeric(names(tab)),
+      uniqueCounts = as.integer(tab)
     )
   })
 }
@@ -103,14 +97,10 @@ auditClassicalNumberBunching <- jaspNg::jasp_analysis(
   state <- NULL
   err_msg <- NULL
   if (has_var) {
-    view <- data$select(opts$values)
     st_try <- tryCatch(
       .step_number_bunching(
-        view       = view,
-        col        = opts$values,
-        shuffle    = opts$shuffle,
-        no_samples = opts$no_samples,
-        seed       = opts$seed
+        view = data$select(opts$values), col = opts$values,
+        shuffle = opts$shuffle, no_samples = opts$no_samples, seed = opts$seed
       ),
       error = function(e) e
     )
@@ -151,14 +141,14 @@ auditClassicalNumberBunching <- jaspNg::jasp_analysis(
     if (is.null(state)) {
       sec$table("repeated_values_test", "Repeated Values Test", columns = t_cols, rows = list(), footnotes = t_fn)
     } else {
-      row <- list(name = var_lbl, N = .audit_safe_int(state$N))
+      row <- list(name = var_lbl, N = jaspNg::jasp_cell_int(state$N))
       if (isTRUE(opts$avg_frequency)) {
-        row$avgFreq <- .audit_safe_num(state$avgFrequency)
-        row$pvalue1 <- .audit_safe_num(state$pvalueAvgFrequency)
+        row$avgFreq <- jaspNg::jasp_cell_num(state$avgFrequency)
+        row$pvalue1 <- jaspNg::jasp_cell_num(state$pvalueAvgFrequency)
       }
       if (isTRUE(opts$entropy)) {
-        row$entropy <- .audit_safe_num(state$entropy)
-        row$pvalue2 <- .audit_safe_num(state$pvalueEntropy)
+        row$entropy <- jaspNg::jasp_cell_num(state$entropy)
+        row$pvalue2 <- jaspNg::jasp_cell_num(state$pvalueEntropy)
       }
       sec$table("repeated_values_test", "Repeated Values Test", columns = t_cols, rows = list(row), footnotes = t_fn)
     }
@@ -174,35 +164,28 @@ auditClassicalNumberBunching <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("df",     "df", "int"),
         jaspNg::jasp_col("pvalue", "p",  "pvalue")
       )
-      c_fn <- c("The displayed p-value is for a two-sided test against H\u2080: r = 0.")
-      if (is.null(state)) {
-        c_rows <- list(list(var1 = "Integer values", var2 = "Decimal values", n = NULL, cor = NULL, t = NULL, df = NULL, pvalue = NULL))
-        if (isTRUE(opts$avg_frequency) && isTRUE(opts$entropy)) {
-          c_rows[[2L]] <- list(var1 = "Samples frequency", var2 = "Samples entropy", n = NULL, cor = NULL, t = NULL, df = NULL, pvalue = NULL)
-        }
+      both_m <- isTRUE(opts$avg_frequency) && isTRUE(opts$entropy)
+      c_rows <- if (is.null(state)) {
+        data.frame(
+          var1 = c("Integer values", if (both_m) "Samples frequency"),
+          var2 = c("Decimal values", if (both_m) "Samples entropy"),
+          n = NA_integer_, cor = NA_real_, t = NA_real_, df = NA_integer_, pvalue = NA_real_,
+          stringsAsFactors = FALSE
+        )
       } else {
-        c_rows <- list(list(
-          var1   = "Integer values",
-          var2   = "Decimal values",
-          n      = .audit_safe_int(state$N),
-          cor    = .audit_safe_num(state$valueCor$estimate),
-          t      = .audit_safe_num(state$valueCor$statistic),
-          df     = .audit_safe_int(state$valueCor$parameter),
-          pvalue = .audit_safe_num(state$valueCor$p.value)
-        ))
-        if (isTRUE(opts$avg_frequency) && isTRUE(opts$entropy)) {
-          c_rows[[2L]] <- list(
-            var1   = "Samples frequency",
-            var2   = "Samples entropy",
-            n      = .audit_safe_int(opts$no_samples),
-            cor    = .audit_safe_num(state$simCor$estimate),
-            t      = .audit_safe_num(state$simCor$statistic),
-            df     = .audit_safe_int(state$simCor$parameter),
-            pvalue = .audit_safe_num(state$simCor$p.value)
-          )
-        }
+        data.frame(
+          var1   = c("Integer values", if (both_m) "Samples frequency"),
+          var2   = c("Decimal values", if (both_m) "Samples entropy"),
+          n      = jaspNg::jasp_cell_int(c(state$N, if (both_m) opts$no_samples)),
+          cor    = jaspNg::jasp_cell_num(c(state$valueCor$estimate,  if (both_m) state$simCor$estimate)),
+          t      = jaspNg::jasp_cell_num(c(state$valueCor$statistic, if (both_m) state$simCor$statistic)),
+          df     = jaspNg::jasp_cell_int(c(state$valueCor$parameter, if (both_m) state$simCor$parameter)),
+          pvalue = jaspNg::jasp_cell_num(c(state$valueCor$p.value,   if (both_m) state$simCor$p.value)),
+          stringsAsFactors = FALSE
+        )
       }
-      sec$table("assumption_checks", "Assumption Checks", columns = c_cols, rows = c_rows, footnotes = c_fn)
+      sec$table("assumption_checks", "Assumption Checks", columns = c_cols, rows = c_rows,
+                footnotes = c("The displayed p-value is for a two-sided test against H\u2080: r = 0."))
     }
 
     # 3. Frequency Table of Unique Values
@@ -216,12 +199,12 @@ auditClassicalNumberBunching <- jaspNg::jasp_analysis(
         list()
       } else {
         ord <- order(-state$uniqueCounts, state$uniqueValues)
-        vs <- state$uniqueValues[ord]
         cs <- state$uniqueCounts[ord]
-        ps <- cs / max(1L, state$N)
-        lapply(seq_along(vs), function(i) {
-          list(values = .audit_safe_num(vs[i]), counts = .audit_safe_int(cs[i]), percentage = .audit_safe_num(ps[i]))
-        })
+        data.frame(
+          values     = jaspNg::jasp_cell_num(state$uniqueValues[ord]),
+          counts     = jaspNg::jasp_cell_int(cs),
+          percentage = jaspNg::jasp_cell_num(cs / max(1L, state$N))
+        )
       }
       sec$table("frequency_table", "Frequency Table", columns = f_cols, rows = f_rows)
     }
@@ -230,35 +213,29 @@ auditClassicalNumberBunching <- jaspNg::jasp_analysis(
 
     # 4. Simulation Plots (Average Frequency & Entropy)
     if (isTRUE(opts$number_bunching_simulation_plots)) {
-      if (isTRUE(opts$avg_frequency)) {
-        if (length(unique(state$bsAvgFreq)) <= 1L) {
-          sec$callout("sim_freq_warn", "Plotting not possible: There are no repeated values in the simulated samples.", level = "warning")
+      emit_sim <- function(sim_vals, obs_val, warn_id, plot_id, title, x_lbl) {
+        if (length(unique(sim_vals)) <= 1L) {
+          sec$callout(warn_id, "Plotting not possible: There are no repeated values in the simulated samples.", level = "warning")
         } else {
-          p_af <- .plot_number_bunching_sim(state$bsAvgFreq, state$avgFrequency, x_label = "Average frequency")
-          if (!is.null(p_af)) {
-            sec$plot("plot_sim_frequency", "Observed vs. Expected Average Frequency", p_af, width = 480L, height = 320L)
-          }
+          p <- .plot_number_bunching_sim(sim_vals, obs_val, x_label = x_lbl)
+          if (!is.null(p)) sec$plot(plot_id, title, p, width = 480L, height = 320L)
         }
       }
+      if (isTRUE(opts$avg_frequency)) {
+        emit_sim(state$bsAvgFreq, state$avgFrequency, "sim_freq_warn", "plot_sim_frequency",
+                 "Observed vs. Expected Average Frequency", "Average frequency")
+      }
       if (isTRUE(opts$entropy)) {
-        if (length(unique(state$bsEntropy)) <= 1L) {
-          sec$callout("sim_ent_warn", "Plotting not possible: There are no repeated values in the simulated samples.", level = "warning")
-        } else {
-          p_ent <- .plot_number_bunching_sim(state$bsEntropy, state$entropy, x_label = "Entropy")
-          if (!is.null(p_ent)) {
-            sec$plot("plot_sim_entropy", "Observed vs. Expected Entropy", p_ent, width = 480L, height = 320L)
-          }
-        }
+        emit_sim(state$bsEntropy, state$entropy, "sim_ent_warn", "plot_sim_entropy",
+                 "Observed vs. Expected Entropy", "Entropy")
       }
     }
 
     # 5. Individual Values Histogram
     if (isTRUE(opts$number_bunching_histogram)) {
       p_h <- .plot_number_bunching_values(
-        unique_values = state$uniqueValues,
-        unique_counts = state$uniqueCounts,
-        value_label   = var_lbl,
-        no_heads      = opts$no_heads
+        unique_values = state$uniqueValues, unique_counts = state$uniqueCounts,
+        value_label = var_lbl, no_heads = opts$no_heads
       )
       if (!is.null(p_h)) {
         sec$plot("plot_values_histogram", "Histogram of Individual Values", p_h, width = 500L, height = 320L)
@@ -266,7 +243,6 @@ auditClassicalNumberBunching <- jaspNg::jasp_analysis(
     }
   })
 
-  # Conclusion
   if (isTRUE(opts$explanatory_text) && !is.null(state) && is.null(err_msg)) {
     .audit_section(report, "conclusion", "Conclusion", function(sec) {
       rej <- is.finite(state$pvalueAvgFrequency) && (state$pvalueAvgFrequency < (1.0 - opts$confidence))

@@ -26,25 +26,19 @@ AuditClassicalBenfordsLawOptions <- jaspNg::jasp_options(
   view, col, digits, distribution, confidence, concentration
 ) {
   df <- view$to_data_frame()
-  x <- jaspNg::jasp_to_numeric(df[[col]])
+  x <- jaspNg::jasp_coerce_numeric(df[[col]], label = col, allow_na = TRUE, allow_inf = TRUE)
   x <- x[is.finite(x)]
   if (length(x) < 2L) stop("At least 2 valid finite observations are required.", call. = FALSE)
 
-  .audit_with_null_pdf({
-    test <- suppressWarnings(jfa::digit_test(
-      x          = x,
-      check      = digits,
-      reference  = distribution,
-      conf.level = confidence,
-      prior      = FALSE
-    ))
-    btest <- suppressWarnings(jfa::digit_test(
-      x          = x,
-      check      = digits,
-      reference  = distribution,
-      conf.level = confidence,
-      prior      = as.numeric(concentration)
-    ))
+  jaspNg::jasp_with_sandbox_guards(suppress_warnings = TRUE, expr = {
+    test <- jfa::digit_test(
+      x = x, check = digits, reference = distribution,
+      conf.level = confidence, prior = FALSE
+    )
+    btest <- jfa::digit_test(
+      x = x, check = digits, reference = distribution,
+      conf.level = confidence, prior = as.numeric(concentration)
+    )
     est <- test$estimates
     est$bf10 <- as.numeric(btest$estimates$bf10)
     list(
@@ -70,25 +64,18 @@ AuditClassicalBenfordsLawOptions <- jaspNg::jasp_options(
 
 .step_benford_robustness <- jaspNg::jasp_step(cache = "auto") %jasp% function(observed, p_exp) {
   grid <- seq(1.0, 101.0, by = 0.5)
-  bfs <- vapply(grid, function(a) {
-    .audit_multinomial_bf(observed, p_exp, a)
-  }, numeric(1L))
-  list(concentrations = grid, bf10 = bfs)
+  list(
+    concentrations = grid,
+    bf10           = vapply(grid, function(a) .audit_multinomial_bf(observed, p_exp, a), numeric(1L))
+  )
 }
 
 .step_benford_sequential <- jaspNg::jasp_step(cache = "auto") %jasp% function(
   clean_x, digits, distribution, p_exp, user_conc
 ) {
-  # Extract valid digit sequence using jfa's exact digit_test extraction
   n_tot <- length(clean_x)
   if (n_tot < 2L) return(list(n = integer(0), user = numeric(0), extra = list()))
 
-  # Build step indices (exact for n <= 200, smoothly subsampled for large n)
-  steps <- if (n_tot <= 200L) {
-    seq.int(2L, n_tot)
-  } else {
-    unique(as.integer(round(seq(2, n_tot, length.out = 200L))))
-  }
   priors <- list(
     `User prior`              = as.numeric(user_conc),
     `Uniform prior`           = 1.0,
@@ -96,9 +83,10 @@ AuditClassicalBenfordsLawOptions <- jaspNg::jasp_options(
     `Ultraconcentrated prior` = 50.0
   )
 
-  # Map each observation to its digit index using jfa::digit_test's match table once!
-  dt_all <- .audit_with_null_pdf(
-    suppressWarnings(jfa::digit_test(clean_x, check = digits, reference = distribution, prior = FALSE))
+  # Map each observation to its digit index using jfa::digit_test's match table once
+  dt_all <- jaspNg::jasp_with_sandbox_guards(
+    suppress_warnings = TRUE,
+    expr = jfa::digit_test(clean_x, check = digits, reference = distribution, prior = FALSE)
   )
   digs <- as.integer(dt_all$digits)
   obs_digit <- rep(NA_integer_, n_tot)
@@ -106,8 +94,7 @@ AuditClassicalBenfordsLawOptions <- jaspNg::jasp_options(
     m_df <- dt_all$match[[as.character(digs[d_idx])]]
     if (!is.null(m_df) && nrow(m_df) > 0L) {
       r_pos <- as.integer(m_df$row)
-      r_pos <- r_pos[r_pos >= 1L & r_pos <= n_tot]
-      obs_digit[r_pos] <- d_idx
+      obs_digit[r_pos[r_pos >= 1L & r_pos <= n_tot]] <- d_idx
     }
   }
   valid_digs <- obs_digit[!is.na(obs_digit)]
@@ -125,8 +112,7 @@ AuditClassicalBenfordsLawOptions <- jaspNg::jasp_options(
 
   for (si in seq_along(steps)) {
     jaspNg::jasp_check_cancelled()
-    m <- steps[si]
-    y_sub <- tabulate(valid_digs[seq_len(m)], nbins = k_bins)
+    y_sub <- tabulate(valid_digs[seq_len(steps[si])], nbins = k_bins)
     for (pi in seq_along(priors)) {
       res_mat[si, pi] <- .audit_multinomial_bf(y_sub, p_exp, priors[[pi]])
     }
@@ -160,7 +146,6 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
   digit_rng  <- if (identical(opts$digits, "firsttwo")) "10 - 99" else "1 - 9"
   alpha_pct  <- round((1.0 - opts$confidence) * 100, 2)
 
-  # Procedure text
   if (isTRUE(opts$explanatory_text)) {
     .audit_section(report, "procedure", "Procedure", function(sec) {
       txt <- if (identical(opts$distribution, "benford")) {
@@ -172,22 +157,19 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
     })
   }
 
-  has_var <- !is.null(data) && !.audit_null_or_empty(opts$values) && (opts$values %in% data$columns)
-  bf_title <- .audit_bf_title(opts$bayes_factor_type)
+  has_var  <- !is.null(data) && !.audit_null_or_empty(opts$values) && (opts$values %in% data$columns)
+  bf_type  <- .audit_norm_bf_type(opts$bayes_factor_type)
+  bf_title <- jaspBayesNg::jb_bf_header(bf_type)
   sec_title <- if (identical(opts$distribution, "benford")) "Assessing Benford's Law" else "Assessing the Uniform Distribution"
 
   state <- NULL
   err_msg <- NULL
   if (has_var) {
-    view <- data$select(opts$values)
     st_try <- tryCatch(
       .step_benford_fit(
-        view          = view,
-        col           = opts$values,
-        digits        = opts$digits,
-        distribution  = opts$distribution,
-        confidence    = opts$confidence,
-        concentration = opts$concentration
+        view = data$select(opts$values), col = opts$values,
+        digits = opts$digits, distribution = opts$distribution,
+        confidence = opts$confidence, concentration = opts$concentration
       ),
       error = function(e) e
     )
@@ -206,13 +188,13 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
 
     # 1. Omnibus Test Table
     omni_cols <- list(
-      jaspNg::jasp_col("test",   "",           "string"),
-      jaspNg::jasp_col("N",      "n",          "int"),
-      jaspNg::jasp_col("mad",    "MAD",        "number"),
-      jaspNg::jasp_col("value",  "X\u00b2",    "number"),
-      jaspNg::jasp_col("df",     "df",         "int"),
-      jaspNg::jasp_col("pvalue", "p",          "pvalue"),
-      jaspNg::jasp_col("bf",     bf_title,     "number")
+      jaspNg::jasp_col("test",   "",        "string"),
+      jaspNg::jasp_col("N",      "n",       "int"),
+      jaspNg::jasp_col("mad",    "MAD",     "number"),
+      jaspNg::jasp_col("value",  "X\u00b2", "number"),
+      jaspNg::jasp_col("df",     "df",      "int"),
+      jaspNg::jasp_col("pvalue", "p",       "pvalue"),
+      jaspNg::jasp_col("bf",     bf_title,  "number")
     )
     omni_fn <- c(sprintf("The null hypothesis specifies that the %s (%s) in the data set are distributed according to %s.", tolower(digit_lbl), digit_rng, dist_prose))
 
@@ -230,12 +212,12 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
         columns = omni_cols,
         rows = list(list(
           test   = .audit_disp(data, opts$values),
-          N      = .audit_safe_int(state$N),
-          mad    = .audit_safe_num(state$mad),
-          value  = .audit_safe_num(state$chiSquare),
-          df     = .audit_safe_int(state$df),
-          pvalue = .audit_safe_num(state$pvalue),
-          bf     = .audit_safe_num(.audit_bf_value(state$bf10, opts$bayes_factor_type))
+          N      = jaspNg::jasp_cell_int(state$N),
+          mad    = jaspNg::jasp_cell_num(state$mad),
+          value  = jaspNg::jasp_cell_num(state$chiSquare),
+          df     = jaspNg::jasp_cell_int(state$df),
+          pvalue = jaspNg::jasp_cell_num(state$pvalue),
+          bf     = jaspNg::jasp_cell_num(jaspBayesNg::jb_recode_bf(state$bf10, bf_type = bf_type, log_bf10 = state$logBF10))
         )),
         footnotes = omni_fn
       )
@@ -267,14 +249,13 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
       freq_fn <- c(sprintf("The null hypothesis specifies that the relative frequency of a digit is equal to its expected relative frequency under %s.", dist_prose))
       if (is.null(state)) {
         digs <- if (identical(opts$digits, "firsttwo")) 10L:99L else 1L:9L
-        exps <- if (identical(opts$distribution, "benford")) log10(1.0 + 1.0 / digs) else rep(1.0 / length(digs), length(digs))
-        f_rows <- lapply(seq_along(digs), function(i) {
-          r <- list(digit = digs[i], count = NULL, obs = NULL, exp = exps[i], pval = NULL, bf = NULL)
-          if (isTRUE(opts$confidence_interval)) { r$lb <- NULL; r$ub <- NULL }
-          if (isTRUE(opts$expected_counts)) r$exp_count <- NULL
-          r
-        })
-        sec$table("frequency_table", "Frequency Table", columns = freq_cols, rows = f_rows, footnotes = freq_fn)
+        n_d  <- length(digs)
+        exps <- if (identical(opts$distribution, "benford")) log10(1.0 + 1.0 / digs) else rep(1.0 / n_d, n_d)
+        f_df <- data.frame(digit = digs, count = rep(NA_integer_, n_d), obs = rep(NA_real_, n_d))
+        if (isTRUE(opts$confidence_interval)) { f_df$lb <- rep(NA_real_, n_d); f_df$ub <- rep(NA_real_, n_d) }
+        if (isTRUE(opts$expected_counts)) f_df$exp_count <- rep(NA_real_, n_d)
+        f_df$exp <- exps; f_df$pval <- rep(NA_real_, n_d); f_df$bf <- rep(NA_real_, n_d)
+        sec$table("frequency_table", "Frequency Table", columns = freq_cols, rows = f_df, footnotes = freq_fn)
       } else {
         freq_fn <- c(
           freq_fn,
@@ -286,25 +267,22 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
           }
         )
         est <- state$estimates
-        f_rows <- lapply(seq_along(state$digits), function(i) {
-          r <- list(
-            digit = .audit_safe_int(state$digits[i]),
-            count = .audit_safe_int(state$observed[i]),
-            obs   = .audit_safe_num(state$relFrequencies[i]),
-            exp   = .audit_safe_num(state$inRef[i]),
-            pval  = .audit_safe_num(est$p.value[i]),
-            bf    = .audit_safe_num(.audit_bf_value(est$bf10[i], opts$bayes_factor_type))
-          )
-          if (isTRUE(opts$confidence_interval)) {
-            r$lb <- .audit_safe_num(est$lb[i])
-            r$ub <- .audit_safe_num(est$ub[i])
-          }
-          if (isTRUE(opts$expected_counts)) {
-            r$exp_count <- .audit_safe_num(state$expected[i])
-          }
-          r
-        })
-        sec$table("frequency_table", "Frequency Table", columns = freq_cols, rows = f_rows, footnotes = freq_fn)
+        f_df <- data.frame(
+          digit = jaspNg::jasp_cell_int(state$digits),
+          count = jaspNg::jasp_cell_int(state$observed),
+          obs   = jaspNg::jasp_cell_num(state$relFrequencies)
+        )
+        if (isTRUE(opts$confidence_interval)) {
+          f_df$lb <- jaspNg::jasp_cell_num(est$lb)
+          f_df$ub <- jaspNg::jasp_cell_num(est$ub)
+        }
+        if (isTRUE(opts$expected_counts)) {
+          f_df$exp_count <- jaspNg::jasp_cell_num(state$expected)
+        }
+        f_df$exp  <- jaspNg::jasp_cell_num(state$inRef)
+        f_df$pval <- jaspNg::jasp_cell_num(est$p.value)
+        f_df$bf   <- jaspNg::jasp_cell_num(jaspBayesNg::jb_recode_bf(est$bf10, bf_type = bf_type))
+        sec$table("frequency_table", "Frequency Table", columns = freq_cols, rows = f_df, footnotes = freq_fn)
       }
     }
 
@@ -326,9 +304,7 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
       } else {
         mdf <- state$match[[as.character(as.integer(opts$match))]]
         m_rows <- if (!is.null(mdf) && nrow(mdf) > 0L) {
-          lapply(seq_len(nrow(mdf)), function(i) {
-            list(row = .audit_safe_int(mdf$row[i]), value = .audit_safe_num(mdf$value[i]))
-          })
+          data.frame(row = jaspNg::jasp_cell_int(mdf$row), value = jaspNg::jasp_cell_num(mdf$value))
         } else {
           list()
         }
@@ -341,14 +317,9 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
     # 4. Observed vs Expected Plot
     if (isTRUE(opts$benfords_law_plot)) {
       p_oe <- .plot_benford_observed_expected(
-        digits          = state$digits,
-        obs_props       = state$relFrequencies,
-        exp_props       = state$inRef,
-        lb              = state$estimates$lb,
-        ub              = state$estimates$ub,
-        deviation       = state$deviation,
-        reference_label = dist_title,
-        digit_label     = digit_lbl
+        digits = state$digits, obs_props = state$relFrequencies, exp_props = state$inRef,
+        lb = state$estimates$lb, ub = state$estimates$ub, deviation = state$deviation,
+        reference_label = dist_title, digit_label = digit_lbl
       )
       if (!is.null(p_oe)) {
         sec$plot("benfords_law_plot", "Observed vs. Expected Relative Frequencies", p_oe, width = 540L, height = 320L)
@@ -359,10 +330,8 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
     if (isTRUE(opts$robustness_plot)) {
       rob <- .step_benford_robustness(state$observed, state$estimates$p.exp)
       p_rob <- .plot_bf_robustness_concentration(
-        concentrations     = rob$concentrations,
-        bf10_vals          = rob$bf10,
-        user_concentration = opts$concentration,
-        bf_type            = opts$bayes_factor_type
+        concentrations = rob$concentrations, bf10_vals = rob$bf10,
+        user_concentration = opts$concentration, bf_type = opts$bayes_factor_type
       )
       if (!is.null(p_rob)) {
         sec$plot("robustness_plot", "Bayes Factor Robustness Plot", p_rob, width = 480L, height = 320L)
@@ -372,18 +341,13 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
     # 6. Sequential Analysis Plot
     if (isTRUE(opts$sequential_plot)) {
       seq_d <- .step_benford_sequential(
-        clean_x      = state$clean_x,
-        digits       = opts$digits,
-        distribution = opts$distribution,
-        p_exp        = state$estimates$p.exp,
-        user_conc    = opts$concentration
+        clean_x = state$clean_x, digits = opts$digits, distribution = opts$distribution,
+        p_exp = state$estimates$p.exp, user_conc = opts$concentration
       )
       if (length(seq_d$n) >= 2L) {
         p_seq <- .plot_sequential_bf(
-          n_vals       = seq_d$n,
-          bf_vals      = seq_d$user,
-          bf_type      = opts$bayes_factor_type,
-          extra_series = seq_d$extra
+          n_vals = seq_d$n, bf_vals = seq_d$user,
+          bf_type = opts$bayes_factor_type, extra_series = seq_d$extra
         )
         if (!is.null(p_seq)) {
           sec$plot("sequential_plot", "Sequential Analysis Plot", p_seq, width = 480L, height = 320L)
@@ -392,12 +356,11 @@ auditClassicalBenfordsLaw <- jaspNg::jasp_analysis(
     }
   })
 
-  # Conclusion text
   if (isTRUE(opts$explanatory_text) && !is.null(state) && is.null(err_msg)) {
     .audit_section(report, "conclusion", "Conclusion", function(sec) {
       rej <- is.finite(state$pvalue) && (state$pvalue < (1.0 - opts$confidence))
       p_txt <- sprintf("%s %s \u03b1", .audit_format_pval(state$pvalue), if (rej) "<" else "\u2265")
-      bf01_txt <- format(1.0 / exp(state$logBF10), digits = 3)
+      bf01_txt <- format(jaspBayesNg::jb_recode_bf(state$bf10, bf_type = "BF01", log_bf10 = state$logBF10), digits = 3)
       sec$text(
         "conclusion_text",
         sprintf(

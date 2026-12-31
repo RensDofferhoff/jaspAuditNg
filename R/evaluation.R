@@ -79,7 +79,7 @@ auditClassicalEvaluation <- jaspNg::jasp_analysis(
   input_mode = "multi"
 ) %jasp% function(datasets, opts) {
   report <- jaspNg::jasp_report()
-  data <- .audit_first_dataset(datasets)
+  data <- jaspNg::jasp_resolve_dataset(datasets)
   .run_evaluation_stage(report, data, opts, bayesian = FALSE, workflow = FALSE)
   report
 }
@@ -92,7 +92,7 @@ auditBayesianEvaluation <- jaspNg::jasp_analysis(
   input_mode = "multi"
 ) %jasp% function(datasets, opts) {
   report <- jaspNg::jasp_report()
-  data <- .audit_first_dataset(datasets)
+  data <- jaspNg::jasp_resolve_dataset(datasets)
   .run_evaluation_stage(report, data, opts, bayesian = TRUE, workflow = FALSE)
   report
 }

@@ -1,22 +1,14 @@
-# Shared utilities, null-PDF guards, ARM calculations, formatting, and
-# D11-safe CRAN bridge helpers for `jaspAuditNg`.
+# Shared utilities, sandbox-guarded jfa execution, ARM calculations,
+# formatting, and D11-safe CRAN bridge helpers for `jaspAuditNg`.
 
 `%||%` <- function(a, b) if (!is.null(a)) a else b
 
-# Evaluate an expression with a null PDF graphics device active so no stray
-# `Rplots.pdf` file can ever be created by third-party packages.
-.audit_with_null_pdf <- function(expr) {
-  grDevices::pdf(NULL)
-  on.exit(grDevices::dev.off(), add = TRUE)
-  force(expr)
-}
-
-# Run a `jfa` call with deterministic seed and single-core / bounded MCMC options,
-# restoring all global R options cleanly on exit.
+# Run a `jfa` call under `jaspNg::jasp_with_sandbox_guards()` with optional
+# deterministic seeding and bounded single-core MCMC options, restoring all
+# global R options cleanly on exit.
 .audit_with_jfa_options <- function(expr, iter = NULL, warmup = NULL, chains = NULL,
-                                    seed = NULL, set_seed = FALSE) {
-  old_opts <- options(mc.cores = 1L)
-  on.exit(options(old_opts), add = TRUE)
+                                    seed = NULL, set_seed = FALSE,
+                                    quiet = FALSE, suppress_warnings = FALSE) {
   if (!is.null(iter) && !is.null(warmup) && !is.null(chains)) {
     it <- max(100L, as.integer(iter))
     wu <- min(max(10L, as.integer(warmup)), it - 1L)
@@ -25,14 +17,17 @@
       mc.iterations  = it,
       mc.warmup      = wu,
       mc.chains      = ch,
-      mc.cores       = 1L,
       jfa.iterations = it
     )
     on.exit(options(old_mc), add = TRUE)
   }
-  .audit_with_null_pdf({
-    jaspNg::jasp_with_optional_seed(isTRUE(set_seed), seed, expr)
-  })
+  jaspNg::jasp_with_sandbox_guards(
+    single_core       = TRUE,
+    null_device       = TRUE,
+    quiet             = quiet,
+    suppress_warnings = suppress_warnings,
+    expr              = jaspNg::jasp_with_optional_seed(isTRUE(set_seed), seed, expr)
+  )
 }
 
 .audit_null_or_empty <- function(x) {
@@ -49,33 +44,6 @@
     if (!is.null(dn) && nzchar(dn)) return(as.character(dn)[1L])
   }
   jaspNg::jasp_decode(col1)
-}
-
-.audit_safe_num <- function(x) {
-  if (is.null(x) || length(x) == 0L) return(NULL)
-  v <- suppressWarnings(as.numeric(x)[1L])
-  if (is.na(v) && !is.nan(v)) return(NULL)
-  v
-}
-
-.audit_safe_int <- function(x) {
-  if (is.null(x) || length(x) == 0L) return(NULL)
-  v <- suppressWarnings(as.integer(round(as.numeric(x)[1L])))
-  if (is.na(v)) return(NULL)
-  v
-}
-
-.audit_first_dataset <- function(datasets) {
-  if (is.null(datasets)) return(NULL)
-  if (inherits(datasets, "jasp_dataset") || is.environment(datasets)) {
-    if (!is.null(datasets$columns)) return(datasets)
-  }
-  if (is.list(datasets) && length(datasets) > 0L) {
-    for (el in datasets) {
-      if (!is.null(el)) return(el)
-    }
-  }
-  NULL
 }
 
 .audit_section <- function(report, id, title, fn, collapsed_by_default = FALSE) {
@@ -98,24 +66,11 @@
   if (v < 0.001) "< .001" else sprintf("%.3f", v)
 }
 
-.audit_bf_title <- function(bf_type) {
-  switch(as.character(bf_type)[1L],
-    "BF01"    = "BF\u2080\u2081",
-    "logBF10" = "Log(BF\u2081\u2080)",
-    "LogBF10" = "Log(BF\u2081\u2080)",
-    "BF\u2081\u2080"
-  )
-}
-
-.audit_bf_value <- function(bf10, bf_type) {
-  v <- suppressWarnings(as.numeric(bf10)[1L])
-  if (is.na(v)) return(NULL)
-  switch(as.character(bf_type)[1L],
-    "BF01"    = if (v == 0) Inf else 1.0 / v,
-    "logBF10" = if (v <= 0) -Inf else log(v),
-    "LogBF10" = if (v <= 0) -Inf else log(v),
-    v
-  )
+# Thin normalizer mapping Audit QML's lowercase `"logBF10"` to `jaspBayesNg`'s
+# canonical `"LogBF10"` (since `jaspBayesNg:::.jb_normalize_bf_type()` is case-sensitive).
+.audit_norm_bf_type <- function(bf_type) {
+  bt <- as.character(bf_type %||% "BF10")[1L]
+  if (identical(bt, "logBF10")) "LogBF10" else bt
 }
 
 .audit_col_type_for_display <- function(display) {
@@ -135,78 +90,55 @@
                             car = "high", car_custom = 1.0) {
   ar <- 1.0 - as.numeric(conf_level)
   ir_val <- switch(as.character(ir)[1L],
-    "high"   = 1.0,
-    "medium" = 0.63,
-    "low"    = 0.40,
-    "custom" = .audit_normalize_prop(ir_custom, 1.0),
-    1.0
+    "high" = 1.0, "medium" = 0.63, "low" = 0.40,
+    "custom" = .audit_normalize_prop(ir_custom, 1.0), 1.0
   )
   cr_val <- switch(as.character(cr)[1L],
-    "high"   = 1.0,
-    "medium" = 0.52,
-    "low"    = 0.34,
-    "custom" = .audit_normalize_prop(cr_custom, 1.0),
-    1.0
+    "high" = 1.0, "medium" = 0.52, "low" = 0.34,
+    "custom" = .audit_normalize_prop(cr_custom, 1.0), 1.0
   )
   car_val <- switch(as.character(car)[1L],
-    "high"   = 1.0,
-    "medium" = 0.50,
-    "low"    = 0.25,
-    "custom" = .audit_normalize_prop(car_custom, 1.0),
-    1.0
+    "high" = 1.0, "medium" = 0.50, "low" = 0.25,
+    "custom" = .audit_normalize_prop(car_custom, 1.0), 1.0
   )
   denom <- ir_val * cr_val * car_val
-  dr <- if (denom <= 0) Inf else ar / denom
-  list(
-    ar  = ar,
-    ir  = ir_val,
-    cr  = cr_val,
-    car = car_val,
-    dr  = dr
-  )
+  list(ar = ar, ir = ir_val, cr = cr_val, car = car_val, dr = if (denom <= 0) Inf else ar / denom)
 }
 
 # Exact multinomial Bayes factor matching jfa:::.multinomialBf
 .audit_multinomial_bf <- function(y, p, alpha_scalar) {
-  k <- length(y)
-  a <- rep(as.numeric(alpha_scalar), k)
+  a <- rep(as.numeric(alpha_scalar), length(y))
   lbeta_xa <- sum(lgamma(a + y)) - lgamma(sum(a + y))
   lbeta_a  <- sum(lgamma(a)) - lgamma(sum(a))
-  if (any(p == 0 & y == 0)) {
-    log_bf10 <- lbeta_xa - lbeta_a
+  log_bf10 <- if (any(p == 0 & y == 0)) {
+    lbeta_xa - lbeta_a
   } else {
     nz <- y > 0
-    log_bf10 <- (lbeta_xa - lbeta_a) - sum(y[nz] * log(p[nz]))
+    (lbeta_xa - lbeta_a) - sum(y[nz] * log(p[nz]))
   }
-  exp(log_bf10)
+  jaspBayesNg::jb_safe_exp(log_bf10)
 }
 
 # Exact 2 x C contingency table Bayes factor matching jfa:::.contingencyTableBf
 .audit_contingency_bf <- function(y, prior_a, fixed = "none") {
   y <- as.matrix(y)
-  C <- ncol(y)
-  R <- nrow(y)
-  ystardot <- rowSums(y)
-  ydotstar <- colSums(y)
-  a_mat <- matrix(as.numeric(prior_a), nrow = R, ncol = C)
+  a_mat <- matrix(as.numeric(prior_a), nrow = nrow(y), ncol = ncol(y))
   a_row <- rowSums(a_mat)
   a_col <- colSums(a_mat)
-  xi_row <- a_row - (C - 1)
-  xi_col <- a_col - (R - 1)
+  xi_row <- a_row - (ncol(y) - 1)
+  xi_col <- a_col - (nrow(y) - 1)
   ldir <- function(v) sum(lgamma(v)) - lgamma(sum(v))
   part1 <- switch(fixed,
-    "none"    = ldir(ystardot + xi_row) - ldir(xi_row),
-    "rows"    = ldir(ydotstar + xi_col) - ldir(xi_col),
-    "columns" = ldir(ystardot + xi_row) - ldir(xi_row)
+    "rows" = ldir(colSums(y) + xi_col) - ldir(xi_col),
+    ldir(rowSums(y) + xi_row) - ldir(xi_row)
   )
   part2 <- switch(fixed,
-    "none"    = ldir(ydotstar + xi_col) - ldir(xi_col),
-    "rows"    = ldir(ystardot + a_row) - ldir(a_row),
-    "columns" = ldir(ydotstar + a_col) - ldir(a_col)
+    "none"    = ldir(colSums(y) + xi_col) - ldir(xi_col),
+    "rows"    = ldir(rowSums(y) + a_row) - ldir(a_row),
+    "columns" = ldir(colSums(y) + a_col) - ldir(a_col)
   )
-  part3 <- ldir(a_mat) - ldir(y + a_mat)
-  log_bf01 <- part1 + part2 + part3
-  exp(-log_bf01)
+  log_bf01 <- part1 + part2 + (ldir(a_mat) - ldir(y + a_mat))
+  jaspBayesNg::jb_safe_exp(-log_bf01)
 }
 
 # Format error message cleanly and decode any D11 aliases/tokens if present

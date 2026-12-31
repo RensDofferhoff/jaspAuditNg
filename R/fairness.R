@@ -40,15 +40,15 @@ AuditClassicalFairnessOptions <- do.call(jaspNg::jasp_options, c(
 
 AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
   list(
-    workflow             = jaspNg::opt_bool(default = TRUE),
-    firstquestion        = jaspNg::opt_enum(c("firstquestion_yes", "firstquestion_no"), default = "firstquestion_no"),
-    secondquestion       = jaspNg::opt_enum(c("secondquestion_correct", "secondquestion_incorrect", "secondquestion_both"), default = "secondquestion_both"),
-    thirdquestion        = jaspNg::opt_enum(c("thirdquestion_positive", "thirdquestion_negative", "thirdquestion_both"), default = "thirdquestion_both"),
+    workflow              = jaspNg::opt_bool(default = TRUE),
+    firstquestion         = jaspNg::opt_enum(c("firstquestion_yes", "firstquestion_no"), default = "firstquestion_no"),
+    secondquestion        = jaspNg::opt_enum(c("secondquestion_correct", "secondquestion_incorrect", "secondquestion_both"), default = "secondquestion_both"),
+    thirdquestion         = jaspNg::opt_enum(c("thirdquestion_positive", "thirdquestion_negative", "thirdquestion_both"), default = "thirdquestion_both"),
     fourthquestion_case_a = jaspNg::opt_enum(c("fourthquestion_caseA_FP", "fourthquestion_caseA_FN"), default = "fourthquestion_caseA_FP", alias = "fourthquestion_caseA"),
     fourthquestion_case_b = jaspNg::opt_enum(c("fourthquestion_caseB_FP", "fourthquestion_caseB_FN"), default = "fourthquestion_caseB_FP", alias = "fourthquestion_caseB"),
     fourthquestion_case_c = jaspNg::opt_enum(c("fourthquestion_caseC_FP", "fourthquestion_caseC_FN"), default = "fourthquestion_caseC_FP", alias = "fourthquestion_caseC"),
-    workflow_plot        = jaspNg::opt_bool(default = FALSE, alias = "workflowPlot"),
-    evaluation_checked   = jaspNg::opt_bool(default = FALSE, alias = "evaluationChecked")
+    workflow_plot         = jaspNg::opt_bool(default = FALSE, alias = "workflowPlot"),
+    evaluation_checked    = jaspNg::opt_bool(default = FALSE, alias = "evaluationChecked")
   ),
   .audit_fairness_eval_fields()
 ))
@@ -59,40 +59,24 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
   list(
     metric = metric_code,
     title = switch(metric_code,
-      "sp"   = "Specificity",
-      "ap"   = "Accuracy",
-      "fprp" = "False positive rate",
-      "fnrp" = "False negative rate",
-      "npvp" = "Negative predictive value",
-      "pp"   = "Positive rate",
-      "prp"  = "Precision",
-      "tprp" = "True positive rate",
-      "eo"   = c("True positive rate", "False positive rate"),
-      "Precision"
+      "sp" = "Specificity", "ap" = "Accuracy", "fprp" = "False positive rate",
+      "fnrp" = "False negative rate", "npvp" = "Negative predictive value",
+      "pp" = "Positive rate", "prp" = "Precision", "tprp" = "True positive rate",
+      "eo" = c("True positive rate", "False positive rate"), "Precision"
     ),
     mainTitle = switch(metric_code,
-      "sp"   = "Specificity parity",
-      "ap"   = "Accuracy parity",
-      "fprp" = "False positive rate parity",
-      "fnrp" = "False negative rate parity",
-      "npvp" = "Negative predictive value parity",
-      "pp"   = "Disparate impact",
-      "prp"  = "Predictive rate parity",
-      "tprp" = "Equal opportunity",
-      "eo"   = "Equalized odds",
-      "Predictive rate parity"
+      "sp" = "Specificity parity", "ap" = "Accuracy parity",
+      "fprp" = "False positive rate parity", "fnrp" = "False negative rate parity",
+      "npvp" = "Negative predictive value parity", "pp" = "Disparate impact",
+      "prp" = "Predictive rate parity", "tprp" = "Equal opportunity",
+      "eo" = "Equalized odds", "Predictive rate parity"
     ),
     formula = switch(metric_code,
-      "sp"   = "TN / (TN + FP)",
-      "ap"   = "(TP + TN) / (TP + FP + TN + FN)",
-      "fprp" = "FP / (TN + FP)",
-      "fnrp" = "FN / (TP + FN)",
-      "npvp" = "TN / (TN + FN)",
-      "pp"   = "(TP + FP) / (TP + FP + TN + FN)",
-      "prp"  = "TP / (TP + FP)",
-      "tprp" = "TP / (TP + FN)",
-      "eo"   = c("TP / (TP + FN)", "FP / (TN + FP)"),
-      "TP / (TP + FP)"
+      "sp" = "TN / (TN + FP)", "ap" = "(TP + TN) / (TP + FP + TN + FN)",
+      "fprp" = "FP / (TN + FP)", "fnrp" = "FN / (TP + FN)",
+      "npvp" = "TN / (TN + FN)", "pp" = "(TP + FP) / (TP + FP + TN + FN)",
+      "prp" = "TP / (TP + FP)", "tprp" = "TP / (TP + FN)",
+      "eo" = c("TP / (TP + FN)", "FP / (TN + FP)"), "TP / (TP + FP)"
     )
   )
 }
@@ -114,10 +98,8 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
 
 # ── Cached Compute Steps ─────────────────────────────────────────────────────
 
-.step_fairness_selection <- jaspNg::jasp_step(cache = "auto") %jasp% function(
-  q1, q2, q3, q4
-) {
-  .audit_with_null_pdf(jfa::fairness_selection(q1 = q1, q2 = q2, q3 = q3, q4 = q4))
+.step_fairness_selection <- jaspNg::jasp_step(cache = "auto") %jasp% function(q1, q2, q3, q4) {
+  jaspNg::jasp_with_sandbox_guards(jfa::fairness_selection(q1 = q1, q2 = q2, q3 = q3, q4 = q4))
 }
 
 .step_fairness_fit <- jaspNg::jasp_step(cache = "auto") %jasp% function(
@@ -147,89 +129,36 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
   safe_df[[t_s]] <- jaspNg::jasp_to_factor(safe_df[[t_s]], levels = targ_lvls)
   safe_df[[r_s]] <- jaspNg::jasp_to_factor(safe_df[[r_s]], levels = pred_lvls)
 
+  run_mf <- function(m_code, prior_arg = FALSE) {
+    jfa::model_fairness(
+      data = safe_df, protected = p_s, target = t_s, predictions = r_s,
+      privileged = privileged, positive = positive, metric = m_code,
+      alternative = alternative, conf.level = conf_level, prior = prior_arg
+    )
+  }
+
   .audit_with_jfa_options(set_seed = TRUE, seed = as.integer(seed), expr = {
     if (!identical(metric_code, "eo")) {
-      freq <- jfa::model_fairness(
-        data        = safe_df,
-        protected   = p_s,
-        target      = t_s,
-        predictions = r_s,
-        privileged  = privileged,
-        positive    = positive,
-        metric      = metric_code,
-        alternative = alternative,
-        conf.level  = conf_level,
-        prior       = FALSE
-      )
-      bayes <- if (isTRUE(need_bayes)) {
-        jfa::model_fairness(
-          data        = safe_df,
-          protected   = p_s,
-          target      = t_s,
-          predictions = r_s,
-          privileged  = privileged,
-          positive    = positive,
-          metric      = metric_code,
-          alternative = alternative,
-          conf.level  = conf_level,
-          prior       = as.numeric(concentration)
-        )
-      } else {
-        NULL
-      }
-      list(
-        frequentist = freq,
-        bayesian    = bayes,
-        prot_levels = prot_lvls,
-        targ_levels = targ_lvls,
-        pred_levels = pred_lvls,
-        safe_df     = safe_df,
-        cols_safe   = list(p = p_s, t = t_s, r = r_s)
-      )
+      freq  <- run_mf(metric_code, FALSE)
+      bayes <- if (isTRUE(need_bayes)) run_mf(metric_code, as.numeric(concentration)) else NULL
     } else {
-      tp <- jfa::model_fairness(
-        data        = safe_df,
-        protected   = p_s,
-        target      = t_s,
-        predictions = r_s,
-        privileged  = privileged,
-        positive    = positive,
-        metric      = "tprp",
-        alternative = alternative,
-        conf.level  = conf_level,
-        prior       = FALSE
-      )
-      fp <- jfa::model_fairness(
-        data        = safe_df,
-        protected   = p_s,
-        target      = t_s,
-        predictions = r_s,
-        privileged  = privileged,
-        positive    = positive,
-        metric      = "fprp",
-        alternative = alternative,
-        conf.level  = conf_level,
-        prior       = FALSE
-      )
-      list(
-        frequentist = list(tp = tp, fp = fp),
-        bayesian    = NULL,
-        prot_levels = prot_lvls,
-        targ_levels = targ_lvls,
-        pred_levels = pred_lvls,
-        safe_df     = safe_df,
-        cols_safe   = list(p = p_s, t = t_s, r = r_s)
-      )
+      freq  <- list(tp = run_mf("tprp", FALSE), fp = run_mf("fprp", FALSE))
+      bayes <- NULL
     }
+    list(
+      frequentist = freq, bayesian = bayes,
+      prot_levels = prot_lvls, targ_levels = targ_lvls, pred_levels = pred_lvls,
+      safe_df = safe_df, cols_safe = list(p = p_s, t = t_s, r = r_s)
+    )
   })
 }
 
 .step_fairness_robustness <- jaspNg::jasp_step(cache = "auto") %jasp% function(cross_tab) {
   grid <- seq(1.0, 101.0, by = 0.5)
-  bfs <- vapply(grid, function(a) {
-    .audit_contingency_bf(cross_tab, a, fixed = "none")
-  }, numeric(1L))
-  list(concentrations = grid, bf10 = bfs)
+  list(
+    concentrations = grid,
+    bf10           = vapply(grid, function(a) .audit_contingency_bf(cross_tab, a, fixed = "none"), numeric(1L))
+  )
 }
 
 .step_fairness_sequential <- jaspNg::jasp_step(cache = "auto") %jasp% function(
@@ -256,12 +185,10 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
 
   for (si in seq_along(steps)) {
     jaspNg::jasp_check_cancelled()
-    m <- steps[si]
+    idx_m <- seq_len(steps[si])
     ct <- matrix(0, nrow = 2L, ncol = length(prot_levels))
-    idx_m <- seq_len(m)
     for (gi in seq_along(prot_levels)) {
-      g <- prot_levels[gi]
-      sel <- p_vec[idx_m] == g
+      sel <- p_vec[idx_m] == prot_levels[gi]
       if (!any(sel)) next
       ts <- t_vec[idx_m][sel]
       rs <- r_vec[idx_m][sel]
@@ -270,26 +197,13 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
       tn <- sum(ts != positive & rs != positive)
       fn <- sum(ts == positive & rs != positive)
       num <- switch(metric_code,
-        "pp"   = tp + fp,
-        "prp"  = tp,
-        "ap"   = tp + tn,
-        "fnrp" = fn,
-        "fprp" = fp,
-        "tprp" = tp,
-        "npvp" = tn,
-        "sp"   = tn,
-        tp
+        "pp" = tp + fp, "prp" = tp, "ap" = tp + tn, "fnrp" = fn,
+        "fprp" = fp, "tprp" = tp, "npvp" = tn, "sp" = tn, tp
       )
       den <- switch(metric_code,
-        "pp"   = tp + fp + tn + fn,
-        "prp"  = tp + fp,
-        "ap"   = tp + fp + tn + fn,
-        "fnrp" = tp + fn,
-        "fprp" = tn + fp,
-        "tprp" = tp + fn,
-        "npvp" = tn + fn,
-        "sp"   = tn + fp,
-        tp + fp
+        "pp" = tp + fp + tn + fn, "prp" = tp + fp, "ap" = tp + fp + tn + fn,
+        "fnrp" = tp + fn, "fprp" = tn + fp, "tprp" = tp + fn,
+        "npvp" = tn + fn, "sp" = tn + fp, tp + fp
       )
       ct[1L, gi] <- num
       ct[2L, gi] <- max(0, den - num)
@@ -330,10 +244,11 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
     "greater" = sprintf("The null hypothesis specifies that the %s of an unprivileged group is lower than or equal to that of the privileged (P) group.", tolower(metric_title)),
     sprintf("The null hypothesis specifies that the %s of an unprivileged group is equal to that of the privileged (P) group.", tolower(metric_title))
   )
-  fns <- c(hyp_fn, "p-values are uncorrected for multiple comparisons and are based on Fisher's exact test.")
-  if (identical(metric_code, "pp")) {
-    fns <- c(fns, "According to the 80 percent rule, a protected-to-privileged positive rate ratio below 0.80 indicates potential unfairness.")
-  }
+  fns <- c(
+    hyp_fn,
+    "p-values are uncorrected for multiple comparisons and are based on Fisher's exact test.",
+    if (identical(metric_code, "pp")) "According to the 80 percent rule, a protected-to-privileged positive rate ratio below 0.80 indicates potential unfairness."
+  )
 
   if (is.null(mf_obj)) {
     sec$table(id, title, columns = cols, rows = list(), footnotes = fns)
@@ -342,7 +257,6 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
 
   metrics <- mf_obj$metric$all
   parity  <- mf_obj$parity$all
-  or_all  <- mf_obj$odds.ratio$all
   p_idx <- which(rownames(metrics) == privileged)
   if (length(p_idx) == 1L) {
     ord <- c(p_idx, setdiff(seq_len(nrow(metrics)), p_idx))
@@ -351,21 +265,22 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
   }
   rnames <- rownames(metrics)
   rnames[1L] <- paste0(rnames[1L], " (P)")
-  pvals <- c(NA_real_, as.numeric(or_all$p.value))
+  par_lb <- jaspNg::jasp_cell_num(parity$lb); par_lb[1L] <- NA_real_
+  par_ub <- jaspNg::jasp_cell_num(parity$ub); par_ub[1L] <- NA_real_
+  pvals  <- jaspNg::jasp_cell_num(c(NA_real_, as.numeric(mf_obj$odds.ratio$all$p.value)))
 
-  rows <- lapply(seq_along(rnames), function(i) {
-    list(
-      group     = rnames[i],
-      metric    = .audit_safe_num(metrics$estimate[i]),
-      metric_lb = .audit_safe_num(metrics$lb[i]),
-      metric_ub = .audit_safe_num(metrics$ub[i]),
-      parity    = .audit_safe_num(parity$estimate[i]),
-      parity_lb = if (i == 1L) NULL else .audit_safe_num(parity$lb[i]),
-      parity_ub = if (i == 1L) NULL else .audit_safe_num(parity$ub[i]),
-      p         = if (i == 1L) NULL else .audit_safe_num(pvals[i])
-    )
-  })
-  sec$table(id, title, columns = cols, rows = rows, footnotes = fns)
+  rows_df <- data.frame(
+    group     = rnames,
+    metric    = jaspNg::jasp_cell_num(metrics$estimate),
+    metric_lb = jaspNg::jasp_cell_num(metrics$lb),
+    metric_ub = jaspNg::jasp_cell_num(metrics$ub),
+    parity    = jaspNg::jasp_cell_num(parity$estimate),
+    parity_lb = par_lb,
+    parity_ub = par_ub,
+    p         = pvals,
+    stringsAsFactors = FALSE
+  )
+  sec$table(id, title, columns = cols, rows = rows_df, footnotes = fns)
 }
 
 .emit_fairness_evaluation <- function(report, data, opts, metric_code, workflow = FALSE) {
@@ -383,21 +298,13 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
   fit_bundle <- NULL
   err_msg <- NULL
   if (ready) {
-    view <- data$select(unique(c(opts$protected, opts$target, opts$predictions)))
     ft <- tryCatch(
       .step_fairness_fit(
-        view            = view,
-        protected_col   = opts$protected,
-        target_col      = opts$target,
-        predictions_col = opts$predictions,
-        privileged      = opts$privileged,
-        positive        = opts$positive,
-        metric_code     = metric_code,
-        alternative     = opts$alternative,
-        conf_level      = opts$conf_level,
-        seed            = opts$seed,
-        concentration   = opts$concentration,
-        need_bayes      = need_bayes
+        view = data$select(unique(c(opts$protected, opts$target, opts$predictions))),
+        protected_col = opts$protected, target_col = opts$target, predictions_col = opts$predictions,
+        privileged = opts$privileged, positive = opts$positive, metric_code = metric_code,
+        alternative = opts$alternative, conf_level = opts$conf_level,
+        seed = opts$seed, concentration = opts$concentration, need_bayes = need_bayes
       ),
       error = function(e) e
     )
@@ -438,15 +345,13 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
     } else if (!is_eo) {
       fr <- fit_bundle$frequentist
       sec$table(
-        "omnibus_test",
-        sprintf("Omnibus Test - %s", minfo$mainTitle),
-        columns = o_cols,
+        "omnibus_test", sprintf("Omnibus Test - %s", minfo$mainTitle), columns = o_cols,
         rows = list(list(
           group = prot_lbl,
-          n     = .audit_safe_int(fr$n),
-          value = .audit_safe_num(fr$statistic),
-          df    = .audit_safe_int(fr$parameter),
-          p     = .audit_safe_num(fr$p.value)
+          n     = jaspNg::jasp_cell_int(fr$n),
+          value = jaspNg::jasp_cell_num(fr$statistic),
+          df    = jaspNg::jasp_cell_int(fr$parameter),
+          p     = jaspNg::jasp_cell_num(fr$p.value)
         )),
         footnotes = o_fns
       )
@@ -454,12 +359,15 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
       fr_tp <- fit_bundle$frequentist$tp
       fr_fp <- fit_bundle$frequentist$fp
       sec$table(
-        "omnibus_test",
-        sprintf("Omnibus Test - %s", minfo$mainTitle),
-        columns = o_cols,
-        rows = list(
-          list(group = prot_lbl, metric = "True positive rate",  n = .audit_safe_int(fr_tp$n), value = .audit_safe_num(fr_tp$statistic), df = .audit_safe_int(fr_tp$parameter), p = .audit_safe_num(fr_tp$p.value)),
-          list(group = "",       metric = "False positive rate", n = .audit_safe_int(fr_fp$n), value = .audit_safe_num(fr_fp$statistic), df = .audit_safe_int(fr_fp$parameter), p = .audit_safe_num(fr_fp$p.value))
+        "omnibus_test", sprintf("Omnibus Test - %s", minfo$mainTitle), columns = o_cols,
+        rows = data.frame(
+          group  = c(prot_lbl, ""),
+          metric = c("True positive rate", "False positive rate"),
+          n      = jaspNg::jasp_cell_int(c(fr_tp$n, fr_fp$n)),
+          value  = jaspNg::jasp_cell_num(c(fr_tp$statistic, fr_fp$statistic)),
+          df     = jaspNg::jasp_cell_int(c(fr_tp$parameter, fr_fp$parameter)),
+          p      = jaspNg::jasp_cell_num(c(fr_tp$p.value, fr_fp$p.value)),
+          stringsAsFactors = FALSE
         ),
         footnotes = o_fns
       )
@@ -503,18 +411,16 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
       p_rows <- if (is.null(fit_bundle)) {
         list()
       } else {
-        fr_use <- if (is_eo) fit_bundle$frequentist$fp else fit_bundle$frequentist
-        perf <- fr_use$performance$all
-        lapply(seq_len(nrow(perf)), function(i) {
-          list(
-            group     = rownames(perf)[i],
-            support   = .audit_safe_int(perf$support[i]),
-            accuracy  = .audit_safe_num(perf$accuracy[i]),
-            precision = .audit_safe_num(perf$precision[i]),
-            recall    = .audit_safe_num(perf$recall[i]),
-            f1        = .audit_safe_num(perf$f1.score[i])
-          )
-        })
+        perf <- (if (is_eo) fit_bundle$frequentist$fp else fit_bundle$frequentist)$performance$all
+        data.frame(
+          group     = rownames(perf),
+          support   = jaspNg::jasp_cell_int(perf$support),
+          accuracy  = jaspNg::jasp_cell_num(perf$accuracy),
+          precision = jaspNg::jasp_cell_num(perf$precision),
+          recall    = jaspNg::jasp_cell_num(perf$recall),
+          f1        = jaspNg::jasp_cell_num(perf$f1.score),
+          stringsAsFactors = FALSE
+        )
       }
       sec$table("performance_table", "Model Performance", columns = p_cols, rows = p_rows)
     }
@@ -528,26 +434,15 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
       is_trans <- isTRUE(opts$confusion_table_transposed)
       val_type <- if (is_prop) "number" else "int"
 
-      if (!is_trans) {
-        row_lvls <- rownames(priv_mat)
-        col_lvls <- colnames(priv_mat)
-        cm_cols <- list(
-          jaspNg::jasp_col("group", "",         "string"),
-          jaspNg::jasp_col("obs",   "Observed", "string")
-        )
-        for (ci in seq_along(col_lvls)) {
-          cm_cols[[length(cm_cols) + 1L]] <- jaspNg::jasp_col(paste0("c_", ci), col_lvls[ci], val_type, overtitle = "Predicted")
-        }
-      } else {
-        row_lvls <- colnames(priv_mat)
-        col_lvls <- rownames(priv_mat)
-        cm_cols <- list(
-          jaspNg::jasp_col("group", "",          "string"),
-          jaspNg::jasp_col("pred",  "Predicted", "string")
-        )
-        for (ci in seq_along(col_lvls)) {
-          cm_cols[[length(cm_cols) + 1L]] <- jaspNg::jasp_col(paste0("c_", ci), col_lvls[ci], val_type, overtitle = "Observed")
-        }
+      row_lvls <- if (!is_trans) rownames(priv_mat) else colnames(priv_mat)
+      col_lvls <- if (!is_trans) colnames(priv_mat) else rownames(priv_mat)
+      cm_cols <- list(
+        jaspNg::jasp_col("group", "", "string"),
+        if (!is_trans) jaspNg::jasp_col("obs", "Observed", "string") else jaspNg::jasp_col("pred", "Predicted", "string")
+      )
+      ov_lbl <- if (!is_trans) "Predicted" else "Observed"
+      for (ci in seq_along(col_lvls)) {
+        cm_cols[[length(cm_cols) + 1L]] <- jaspNg::jasp_col(paste0("c_", ci), col_lvls[ci], val_type, overtitle = ov_lbl)
       }
 
       if (is_eo) {
@@ -579,24 +474,23 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
           }
           if (is_prop && tot > 0) vals <- vals / tot
           for (ci in seq_along(col_lvls)) {
-            r[[paste0("c_", ci)]] <- if (is_prop) .audit_safe_num(vals[ci]) else .audit_safe_int(vals[ci])
+            r[[paste0("c_", ci)]] <- if (is_prop) jaspNg::jasp_cell_num(vals[ci]) else jaspNg::jasp_cell_int(vals[ci])
           }
           if (is_eo) {
-            r$fmetric <- if (ri == 1L) .audit_safe_num(est1[gi]) else NULL
-            r$smetric <- if (ri == 1L) .audit_safe_num(est2[gi]) else NULL
+            r$fmetric <- if (ri == 1L) jaspNg::jasp_cell_num(est1[gi]) else NULL
+            r$smetric <- if (ri == 1L) jaspNg::jasp_cell_num(est2[gi]) else NULL
           } else {
-            r$metric <- if (ri == 1L) .audit_safe_num(est1[gi]) else NULL
+            r$metric <- if (ri == 1L) jaspNg::jasp_cell_num(est1[gi]) else NULL
           }
           cm_rows[[length(cm_rows) + 1L]] <- r
         }
       }
 
-      cm_fns <- c(sprintf("Positive class: %s.", opts$positive))
-      if (is_eo) {
-        cm_fns <- c(cm_fns, sprintf("%s = %s; %s = %s.", minfo$title[1L], minfo$formula[1L], minfo$title[2L], minfo$formula[2L]))
-      } else {
-        cm_fns <- c(cm_fns, sprintf("%s = %s.", minfo$title[1L], minfo$formula[1L]))
-      }
+      cm_fns <- c(
+        sprintf("Positive class: %s.", opts$positive),
+        if (is_eo) sprintf("%s = %s; %s = %s.", minfo$title[1L], minfo$formula[1L], minfo$title[2L], minfo$formula[2L])
+        else sprintf("%s = %s.", minfo$title[1L], minfo$formula[1L])
+      )
       sec$table("confusion_matrix", "Confusion Matrix", columns = cm_cols, rows = cm_rows, footnotes = cm_fns)
     }
 
@@ -610,13 +504,8 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
         if (length(unpriv) < 1L) unpriv <- rownames(par_df)
         sub_p <- par_df[unpriv, , drop = FALSE]
         p_par <- .plot_fairness_parity(
-          groups       = rownames(sub_p),
-          parity       = sub_p$estimate,
-          lo           = sub_p$lb,
-          hi           = sub_p$ub,
-          metric_title = m_title,
-          privileged   = opts$privileged,
-          show_80_rule = identical(m_code, "pp")
+          groups = rownames(sub_p), parity = sub_p$estimate, lo = sub_p$lb, hi = sub_p$ub,
+          metric_title = m_title, privileged = opts$privileged, show_80_rule = identical(m_code, "pp")
         )
         if (!is.null(p_par)) {
           sec$plot(pid, ptitle, p_par, width = 460L, height = max(180L, as.integer(42L * nrow(sub_p))))
@@ -642,10 +531,8 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
       if (isTRUE(opts$robustness_plot)) {
         rob <- .step_fairness_robustness(mf_b$crossTab)
         p_rob <- .plot_bf_robustness_concentration(
-          concentrations     = rob$concentrations,
-          bf10_vals          = rob$bf10,
-          user_concentration = opts$concentration,
-          bf_type            = opts$bayes_factor_type
+          concentrations = rob$concentrations, bf10_vals = rob$bf10,
+          user_concentration = opts$concentration, bf_type = opts$bayes_factor_type
         )
         if (!is.null(p_rob)) {
           sec$plot("fairness_robustness_plot", "Bayes Factor Robustness Plot", p_rob, width = 480L, height = 320L)
@@ -653,20 +540,15 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
       }
       if (isTRUE(opts$sequential_plot)) {
         seq_f <- .step_fairness_sequential(
-          safe_df     = fit_bundle$safe_df,
-          cols_safe   = fit_bundle$cols_safe,
-          positive    = opts$positive,
-          negative    = mf_b$negative,
-          metric_code = metric_code,
-          prot_levels = fit_bundle$prot_levels,
-          user_conc   = opts$concentration
+          safe_df = fit_bundle$safe_df, cols_safe = fit_bundle$cols_safe,
+          positive = opts$positive, negative = mf_b$negative,
+          metric_code = metric_code, prot_levels = fit_bundle$prot_levels,
+          user_conc = opts$concentration
         )
         if (length(seq_f$n) >= 2L) {
           p_seq <- .plot_sequential_bf(
-            n_vals       = seq_f$n,
-            bf_vals      = seq_f$user,
-            bf_type      = opts$bayes_factor_type,
-            extra_series = seq_f$extra
+            n_vals = seq_f$n, bf_vals = seq_f$user,
+            bf_type = opts$bayes_factor_type, extra_series = seq_f$extra
           )
           if (!is.null(p_seq)) {
             sec$plot("fairness_sequential_plot", "Sequential Analysis Plot", p_seq, width = 480L, height = 320L)
@@ -676,24 +558,21 @@ AuditClassicalFairnessWorkflowOptions <- do.call(jaspNg::jasp_options, c(
     }
   })
 
-  # Conclusion
   if (isTRUE(opts$explanatory_text) && !is.null(fit_bundle) && is.null(err_msg)) {
     .audit_section(report, "conclusion", "Conclusion", function(sec) {
       alpha <- 1.0 - opts$conf_level
-      if (is_eo) {
+      txt <- if (is_eo) {
         pa <- fit_bundle$frequentist$tp$p.value
         pb <- fit_bundle$frequentist$fp$p.value
-        ra <- is.finite(pa) && pa < alpha
-        rb <- is.finite(pb) && pb < alpha
-        any_r <- ra || rb
-        txt <- sprintf(
+        any_r <- (is.finite(pa) && pa < alpha) || (is.finite(pb) && pb < alpha)
+        sprintf(
           "The p-values are %s and %s; the null hypothesis of equal true positive rate and false positive rate across protected groups %s.",
           .audit_format_pval(pa), .audit_format_pval(pb), if (any_r) "is rejected" else "is not rejected"
         )
       } else {
         pv <- fit_bundle$frequentist$p.value
         rej <- is.finite(pv) && pv < alpha
-        txt <- sprintf(
+        sprintf(
           "The p-value is %s and the null hypothesis of equal %s across protected groups %s.",
           .audit_format_pval(pv), tolower(minfo$title[1L]), if (rej) "is rejected" else "is not rejected"
         )
@@ -723,8 +602,7 @@ auditClassicalFairness <- jaspNg::jasp_analysis(
         "procedure_text",
         sprintf(
           "This procedure evaluates algorithmic fairness via **%s** at type-I error %g%% for positive class *%s* relative to privileged group *%s*.",
-          tolower(minfo$mainTitle),
-          round((1.0 - opts$conf_level) * 100, 3),
+          tolower(minfo$mainTitle), round((1.0 - opts$conf_level) * 100, 3),
           if (nzchar(opts$positive)) opts$positive else "...",
           if (nzchar(opts$privileged)) opts$privileged else "..."
         )
@@ -754,61 +632,40 @@ auditClassicalFairnessWorkflow <- jaspNg::jasp_analysis(
     })
   }
 
-  # Map QML question answers to jfa::fairness_selection(q1, q2, q3, q4) + active path tags
   q1 <- q2 <- q3 <- q4 <- NULL
   path_tags <- character(0)
   if (identical(opts$firstquestion, "firstquestion_no")) {
-    q1 <- 2L
-    path_tags <- c("q1_no")
+    q1 <- 2L; path_tags <- "q1_no"
   } else {
-    q1 <- 1L
-    path_tags <- c("q1_yes")
+    q1 <- 1L; path_tags <- "q1_yes"
     if (identical(opts$secondquestion, "secondquestion_both")) {
-      q2 <- 3L
-      path_tags <- c(path_tags, "q2_both")
+      q2 <- 3L; path_tags <- c(path_tags, "q2_both")
     } else if (identical(opts$secondquestion, "secondquestion_incorrect")) {
       q2 <- 2L
-      path_tags <- c(path_tags, "q2_incorrect")
-      if (identical(opts$fourthquestion_case_c, "fourthquestion_caseC_FP")) {
-        q4 <- 1L
-        path_tags <- c(path_tags, "q4c_fp")
-      } else {
-        q4 <- 2L
-        path_tags <- c(path_tags, "q4c_fn")
-      }
+      is_fp <- identical(opts$fourthquestion_case_c, "fourthquestion_caseC_FP")
+      q4 <- if (is_fp) 1L else 2L
+      path_tags <- c(path_tags, "q2_incorrect", if (is_fp) "q4c_fp" else "q4c_fn")
     } else {
-      q2 <- 1L
-      path_tags <- c(path_tags, "q2_correct")
+      q2 <- 1L; path_tags <- c(path_tags, "q2_correct")
       if (identical(opts$thirdquestion, "thirdquestion_both")) {
-        q3 <- 3L
-        path_tags <- c(path_tags, "q3_both")
+        q3 <- 3L; path_tags <- c(path_tags, "q3_both")
       } else if (identical(opts$thirdquestion, "thirdquestion_positive")) {
         q3 <- 1L
-        path_tags <- c(path_tags, "q3_pos")
-        if (identical(opts$fourthquestion_case_a, "fourthquestion_caseA_FP")) {
-          q4 <- 1L
-          path_tags <- c(path_tags, "q4a_fp")
-        } else {
-          q4 <- 2L
-          path_tags <- c(path_tags, "q4a_fn")
-        }
+        is_fp <- identical(opts$fourthquestion_case_a, "fourthquestion_caseA_FP")
+        q4 <- if (is_fp) 1L else 2L
+        path_tags <- c(path_tags, "q3_pos", if (is_fp) "q4a_fp" else "q4a_fn")
       } else {
         q3 <- 2L
-        path_tags <- c(path_tags, "q3_neg")
-        if (identical(opts$fourthquestion_case_b, "fourthquestion_caseB_FP")) {
-          q4 <- 1L
-          path_tags <- c(path_tags, "q4b_fp")
-        } else {
-          q4 <- 2L
-          path_tags <- c(path_tags, "q4b_fn")
-        }
+        is_fp <- identical(opts$fourthquestion_case_b, "fourthquestion_caseB_FP")
+        q4 <- if (is_fp) 1L else 2L
+        path_tags <- c(path_tags, "q3_neg", if (is_fp) "q4b_fp" else "q4b_fn")
       }
     }
   }
 
   sel_state <- .step_fairness_selection(q1, q2, q3, q4)
-  chosen_measure <- as.character(sel_state$measure)[1L]
-  chosen_name    <- as.character(sel_state$name)[1L]
+  chosen_measure <- jaspNg::jasp_cell_str(sel_state$measure, default = "")
+  chosen_name    <- jaspNg::jasp_cell_str(sel_state$name, default = "")
 
   .audit_section(report, "fairness_selection", "Selection", function(sec) {
     msg <- sprintf("The most suitable fairness measure is **%s**.", tolower(chosen_name))

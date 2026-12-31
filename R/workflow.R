@@ -150,14 +150,14 @@ AuditBayesianWorkflowOptions  <- .make_workflow_options(bayesian = TRUE)
           jaspNg::jasp_col("q3",     "3",               "number", overtitle = "Quartile")
         ),
         rows = list(list(
-          N      = .audit_safe_int(book_stats$N.items),
-          val    = .audit_safe_num(book_stats$N.units),
-          absval = .audit_safe_num(book_stats$N.units.abs),
-          mean   = .audit_safe_num(book_stats$mean),
-          sigma  = .audit_safe_num(book_stats$sd),
-          q1     = .audit_safe_num(book_stats$quantile[1L]),
-          q2     = .audit_safe_num(book_stats$quantile[2L]),
-          q3     = .audit_safe_num(book_stats$quantile[3L])
+          N      = jaspNg::jasp_cell_int(book_stats$N.items),
+          val    = jaspNg::jasp_cell_num(book_stats$N.units),
+          absval = jaspNg::jasp_cell_num(book_stats$N.units.abs),
+          mean   = jaspNg::jasp_cell_num(book_stats$mean),
+          sigma  = jaspNg::jasp_cell_num(book_stats$sd),
+          q1     = jaspNg::jasp_cell_num(book_stats$quantile[1L]),
+          q2     = jaspNg::jasp_cell_num(book_stats$quantile[2L]),
+          q3     = jaspNg::jasp_cell_num(book_stats$quantile[3L])
         ))
       )
     }
@@ -189,18 +189,19 @@ AuditBayesianWorkflowOptions  <- .make_workflow_options(bayesian = TRUE)
   }
 
   # Optional critical items output column
-  crit_name <- trimws(as.character(opts$critical_name %||% ""))
+  crit_name <- jaspNg::jasp_cell_str(opts$critical_name, default = "")
   if (has_val && isTRUE(opts$critical_negative) && nzchar(crit_name)) {
     df_crit <- data$select(val_col)$to_data_frame(include_row_id = TRUE)
-    bv_c <- jaspNg::jasp_to_numeric(df_crit[[val_col]])
+    bv_c <- jaspNg::jasp_coerce_numeric(df_crit[[val_col]], label = val_col, allow_na = TRUE, allow_inf = TRUE)
     crit_ind <- as.integer(ifelse(is.finite(bv_c) & bv_c < 0, 1L, 0L))
-    report$output_column(
+    jaspNg::jasp_emit_output_column(
+      report      = report,
+      target      = data,
       key         = "critical_transactions",
       name        = crit_name,
       values      = crit_ind,
-      target      = data,
-      column_type = "ordinal",
       row_ids     = as.integer(df_crit[["__row_id"]]),
+      column_type = "ordinal",
       description = "Critical transactions indicator (1 = negative book value, 0 = otherwise)"
     )
   }
@@ -231,15 +232,16 @@ AuditBayesianWorkflowOptions  <- .make_workflow_options(bayesian = TRUE)
   if (is.null(sel_state)) return(report)
 
   # ── Stage 3b: Execution (emit selection indicator output column when enabled) ──
-  ind_col <- trimws(as.character(opts$indicator_col %||% ""))
+  ind_col <- jaspNg::jasp_cell_str(opts$indicator_col, default = "")
   if (isTRUE(opts$execution_checked) && nzchar(ind_col)) {
-    report$output_column(
+    jaspNg::jasp_emit_output_column(
+      report      = report,
+      target      = data,
       key         = "workflow_selection_indicator",
       name        = ind_col,
       values      = as.integer(sel_state$indicator_vec),
-      target      = data,
-      column_type = "ordinal",
       row_ids     = sel_state$base_row_ids,
+      column_type = "ordinal",
       description = sprintf("Workflow selection counter (n = %d units)", sel_state$n.units)
     )
   }
