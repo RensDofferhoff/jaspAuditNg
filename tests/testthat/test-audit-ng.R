@@ -757,7 +757,9 @@ testthat::test_that("Layer 1.11: auditClassicalNumberBunching parity vs jfa::rep
 
   set.seed(123)
   ref_af <- jfa::repeated_test(vals, check = "lasttwo", method = "af", samples = 500)
+  set.seed(123)
   ref_e  <- jfa::repeated_test(vals, check = "lasttwo", method = "entropy", samples = 500)
+  ref_sc <- stats::cor.test(as.numeric(ref_af$samples), as.numeric(ref_e$samples))
 
   r_nb <- .audit_run_and_record(
     jaspAuditNg::auditClassicalNumberBunching,
@@ -783,7 +785,11 @@ testthat::test_that("Layer 1.11: auditClassicalNumberBunching parity vs jfa::rep
   testthat::expect_equal(tb$rows[[1L]]$entropy, as.numeric(ref_e$statistic),  tolerance = 1e-7)
   testthat::expect_equal(tb$rows[[1L]]$pvalue1, as.numeric(ref_af$p.value),   tolerance = 1e-7)
   testthat::expect_equal(tb$rows[[1L]]$pvalue2, as.numeric(ref_e$p.value),    tolerance = 1e-7)
-  testthat::expect_equal(length(.audit_find_table(r_nb$document$nodes, "assumption_checks")$rows), 2L)
+  ac <- .audit_find_table(r_nb$document$nodes, "assumption_checks")
+  testthat::expect_equal(length(ac$rows), 2L)
+  testthat::expect_equal(ac$rows[[1L]]$cor, unname(as.numeric(ref_af$cor.test$estimate)), tolerance = 1e-7)
+  testthat::expect_equal(ac$rows[[2L]]$cor, unname(as.numeric(ref_sc$estimate)),          tolerance = 1e-7)
+  testthat::expect_lt(ac$rows[[2L]]$cor, -0.9)
 })
 
 testthat::test_that("Layer 1.12 & 1.13: auditClassicalFairness & auditClassicalFairnessWorkflow parity vs jfa", {
@@ -1078,6 +1084,124 @@ testthat::test_that("Layer 3: D11 `_end` encoded columns + QML {types, value} en
   perf_groups <- vapply(perf_f$rows, function(r) r$group, character(1L))
   # Non-alphabetical order Zebra -> Alpha -> Middle MUST be preserved!
   testthat::expect_identical(perf_groups, grp_lvls)
+})
+
+testthat::test_that("Regression: impartial Bayesian planning with N > 0 & plotSampleSizes does not hang on hypergeometric", {
+  # Exact scenario `plan_bayesian_impartial_binomial_plots` (N = 1000, expected = 0.01,
+  # prior_method = "impartial", plotSampleSizes = TRUE). Previously hung >60s inside
+  # CRAN jfa::auditPrior(method = "impartial", likelihood = "hypergeometric", expected > 0).
+  t0 <- proc.time()[3L]
+  r_imp <- .audit_run_and_record(
+    jaspAuditNg::auditBayesianPlanning,
+    data    = list(),
+    options = list(
+      materiality_test       = TRUE,
+      materiality_type       = "materiality_rel",
+      materiality_rel_val    = 0.05,
+      conf_level             = 0.95,
+      expected_type          = "expected_rel",
+      expected_rel_val       = 0.01,
+      n_units                = 1000.0,
+      likelihood             = "binomial",
+      prior_method           = "impartial",
+      expected_pop_rate      = 0.01,
+      explanatoryText        = TRUE,
+      display                = "number",
+      tablePrior             = TRUE,
+      plotSampleSizes        = TRUE,
+      plotPrior              = TRUE,
+      plotPriorWithPosterior = TRUE,
+      plotPriorPredictive    = TRUE
+    ),
+    expect_legend_ids = c("plot_sample_sizes_dist", "plot_prior_posterior")
+  )
+  elapsed <- proc.time()[3L] - t0
+  testthat::expect_lt(elapsed, 10.0)
+
+  tb <- .audit_find_table(r_imp$document$nodes, "planning_summary")
+  testthat::expect_equal(tb$rows[[1L]]$n, 73L)
+  testthat::expect_equal(tb$rows[[1L]]$x, 0.73, tolerance = 1e-6)
+  pp_tb <- .audit_find_table(r_imp$document$nodes, "prior_posterior_table")
+  testthat::expect_equal(pp_tb$rows[[1L]]$hMin, 0.5, tolerance = 1e-3)
+  testthat::expect_equal(pp_tb$rows[[2L]]$bound, 0.04986058, tolerance = 1e-5)
+
+  plots <- .audit_collect_plots(r_imp$document$nodes)
+  plot_ids <- vapply(plots, function(p) p$id, character(1L))
+  testthat::expect_true(all(c(
+    "plot_sample_sizes_dist",
+    "plot_sample_sizes_errors",
+    "plot_prior_posterior",
+    "plot_prior_predictive"
+  ) %in% plot_ids))
+
+  # Direct hypergeometric impartial planning with expected_pop_rate > 0 must also
+  # finish quickly and satisfy P(H-) == 0.5 with exact mode = expected_pop_rate.
+  t1 <- proc.time()[3L]
+  r_hg <- .audit_run_and_record(
+    jaspAuditNg::auditBayesianPlanning,
+    data    = list(),
+    options = list(
+      materiality_test       = TRUE,
+      materiality_rel_val    = 0.05,
+      conf_level             = 0.95,
+      expected_type          = "expected_rel",
+      expected_rel_val       = 0.01,
+      n_units                = 1000.0,
+      likelihood             = "hypergeometric",
+      prior_method           = "impartial",
+      expected_pop_rate      = 0.01,
+      tablePrior             = TRUE,
+      plotPrior              = TRUE,
+      plotPriorWithPosterior = TRUE
+    ),
+    expect_legend_ids = c("plot_prior_posterior")
+  )
+  testthat::expect_lt(proc.time()[3L] - t1, 10.0)
+  hg_pp <- .audit_find_table(r_hg$document$nodes, "prior_posterior_table")
+  testthat::expect_equal(hg_pp$rows[[1L]]$hMin, 0.5, tolerance = 1e-6)
+  testthat::expect_equal(hg_pp$rows[[1L]]$odds, 1.0, tolerance = 1e-6)
+  testthat::expect_gt(.audit_find_table(r_hg$document$nodes, "planning_summary")$rows[[1L]]$n, 0L)
+})
+
+testthat::test_that("Regression: auditClassicalNumberBunching shares permutation stream for simCor across shuffle modes", {
+  set.seed(2026)
+  vals <- c(
+    round(stats::runif(75, 10, 99), 2),
+    rep(c(24.95, 49.99, 35.50, 19.75), c(11L, 10L, 8L, 6L))
+  )
+  df_nb <- data.frame(`Bunched Fee ($)` = vals, check.names = FALSE)
+
+  for (sh in c("lasttwo", "last", "all")) {
+    set.seed(42)
+    ref_af <- suppressMessages(jfa::repeated_test(vals, check = sh, method = "af",      samples = 200))
+    set.seed(42)
+    ref_e  <- suppressMessages(jfa::repeated_test(vals, check = sh, method = "entropy", samples = 200))
+    ref_sc <- stats::cor.test(as.numeric(ref_af$samples), as.numeric(ref_e$samples))
+
+    r_nb <- .audit_run_and_record(
+      jaspAuditNg::auditClassicalNumberBunching,
+      data    = df_nb,
+      encoded = TRUE,
+      options = list(
+        values                        = list(types = list("scale"), value = "Bunched Fee ($)"),
+        avgFrequency                  = TRUE,
+        entropy                       = TRUE,
+        shuffle                       = sh,
+        correlationTable              = TRUE,
+        numberBunchingSimulationPlots = TRUE,
+        noSamples                     = 200L,
+        seed                          = 42L
+      )
+    )
+    ac <- .audit_find_table(r_nb$document$nodes, "assumption_checks")
+    testthat::expect_equal(length(ac$rows), 2L, info = sh)
+    testthat::expect_equal(ac$rows[[1L]]$cor,    unname(as.numeric(ref_af$cor.test$estimate)),  tolerance = 1e-7, info = sh)
+    testthat::expect_equal(ac$rows[[2L]]$cor,    unname(as.numeric(ref_sc$estimate)),           tolerance = 1e-7, info = sh)
+    testthat::expect_equal(ac$rows[[2L]]$t,      unname(as.numeric(ref_sc$statistic)),          tolerance = 1e-7, info = sh)
+    testthat::expect_equal(ac$rows[[2L]]$pvalue, unname(as.numeric(ref_sc$p.value)),            tolerance = 1e-7, info = sh)
+    # Shared permutations yield a strong negative correlation between simulated AF and entropy
+    testthat::expect_lt(ac$rows[[2L]]$cor, -0.85, label = paste("simCor for shuffle =", sh))
+  }
 })
 
 testthat::test_that("Layer 3: Strict Node vega-lite@6.5.0 + vega.parse() compile gate on ALL emitted plots", {

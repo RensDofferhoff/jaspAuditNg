@@ -31,9 +31,20 @@ AuditClassicalNumberBunchingOptions <- jaspNg::jasp_options(
     stop("The data must contain at least two values with decimals.", call. = FALSE)
   }
 
-  .audit_with_jfa_options(set_seed = TRUE, seed = as.integer(seed), expr = {
-    test_af <- jfa::repeated_test(x = x, check = shuffle, method = "af",      samples = as.integer(no_samples))
-    test_e  <- jfa::repeated_test(x = x, check = shuffle, method = "entropy", samples = as.integer(no_samples))
+  seed_int <- as.integer(seed)
+  if (length(seed_int) != 1L || is.na(seed_int)) seed_int <- 1L
+  .audit_with_jfa_options(expr = {
+    # Run both statistics under the exact same seed so `jfa::repeated_test()`
+    # evaluates average frequency and entropy over identical decimal permutations,
+    # preserving the true negative correlation (`simCor`) between them.
+    test_af <- jaspNg::jasp_with_seed(
+      seed_int,
+      jfa::repeated_test(x = x, check = shuffle, method = "af",      samples = as.integer(no_samples))
+    )
+    test_e <- jaspNg::jasp_with_seed(
+      seed_int,
+      jfa::repeated_test(x = x, check = shuffle, method = "entropy", samples = as.integer(no_samples))
+    )
 
     bs_af <- as.numeric(test_af$samples)
     bs_e  <- as.numeric(test_e$samples)
@@ -42,6 +53,7 @@ AuditClassicalNumberBunchingOptions <- jaspNg::jasp_options(
     } else {
       list(estimate = NA_real_, statistic = NA_real_, parameter = length(bs_af) - 2L, p.value = NA_real_)
     }
+    vc <- test_af$cor.test
 
     tab <- table(x)
     list(
@@ -51,10 +63,10 @@ AuditClassicalNumberBunchingOptions <- jaspNg::jasp_options(
       pvalueAvgFrequency = as.numeric(test_af$p.value),
       pvalueEntropy      = as.numeric(test_e$p.value),
       valueCor           = list(
-        estimate  = unname(as.numeric(test_af$cor.test$estimate)),
-        statistic = unname(as.numeric(test_af$cor.test$statistic)),
-        parameter = unname(as.integer(test_af$cor.test$parameter)),
-        p.value   = unname(as.numeric(test_af$cor.test$p.value))
+        estimate  = if (!is.null(vc)) unname(as.numeric(vc$estimate))  else NA_real_,
+        statistic = if (!is.null(vc)) unname(as.numeric(vc$statistic)) else NA_real_,
+        parameter = if (!is.null(vc)) unname(as.integer(vc$parameter)) else as.integer(test_af$n) - 2L,
+        p.value   = if (!is.null(vc)) unname(as.numeric(vc$p.value))   else NA_real_
       ),
       simCor = list(
         estimate  = unname(as.numeric(sim_cor$estimate)),

@@ -39,6 +39,81 @@
   )
 }
 
+# Workaround for CRAN `jfa` 0.7.5 infinite loop in `jfa::auditPrior()` when
+# `method == "impartial"`, `likelihood == "hypergeometric"`, and `expected > 0`.
+# Inside `jfa::auditPrior()`, `.comp_ub_bayes("less", 0.5, "hypergeometric", ...)`
+# returns an integer count in `0..N.units` instead of a proportion, so the
+# `while (median > materiality)` loop never terminates whenever `expected * N >= 1`.
+# Solve the exact impartial Beta-Binomial condition
+#   P(K < ceiling(materiality * N)) = 0.5
+# along `jfa`'s mode-preserving parameterization
+#   alpha = 1 + k * expected, beta = 1 + k * (1 - expected)
+# via `stats::uniroot()` and construct the canonical `jfaPrior` object via
+# `jfa::auditPrior(method = "param", ...)`.
+.audit_make_impartial_hypergeom_prior <- function(conf_level, materiality, expected_rate, N_units) {
+  N_int <- ceiling(as.numeric(N_units))
+  mat   <- as.numeric(materiality)
+  exp_r <- as.numeric(expected_rate)
+  K_M   <- max(1, ceiling(mat * N_int))
+
+  k_star <- 0.0
+  if (K_M - 1 < N_int) {
+    f_bb <- function(k) {
+      extraDistr::pbbinom(
+        q     = K_M - 1,
+        size  = N_int,
+        alpha = 1.0 + k * exp_r,
+        beta  = 1.0 + k * (1.0 - exp_r)
+      ) - 0.5
+    }
+    lo <- 1e-8
+    f_lo <- f_bb(lo)
+    if (!is.finite(f_lo) || f_lo < 0.0) {
+      hi <- 1.0
+      f_hi <- f_bb(hi)
+      while (is.finite(f_hi) && f_hi < 0.0 && hi < 1e7) {
+        hi <- hi * 2.0
+        f_hi <- f_bb(hi)
+      }
+      if (is.finite(f_hi) && f_hi >= 0.0) {
+        k_star <- stats::uniroot(f_bb, interval = c(lo, hi), tol = 1e-10)$root
+      } else {
+        # Discrete boundary fallback: if even the Binomial(N, exp_r) limit has
+        # P(K < K_M) < 0.5, solve the continuous Beta impartial condition.
+        f_beta <- function(k) {
+          stats::pbeta(mat, shape1 = 1.0 + k * exp_r, shape2 = 1.0 + k * (1.0 - exp_r)) - 0.5
+        }
+        hi_b <- 1.0
+        while (f_beta(hi_b) < 0.0 && hi_b < 1e7) hi_b <- hi_b * 2.0
+        if (f_beta(lo) < 0.0 && f_beta(hi_b) >= 0.0) {
+          k_star <- stats::uniroot(f_beta, interval = c(lo, hi_b), tol = 1e-10)$root
+        }
+      }
+    }
+  }
+
+  prior_x <- k_star * exp_r
+  prior_n <- 1.0 + k_star
+  a_star  <- 1.0 + prior_x
+  b_star  <- prior_n - prior_x
+
+  pr <- jfa::auditPrior(
+    method      = "param",
+    conf.level  = conf_level,
+    materiality = mat,
+    expected    = exp_r,
+    likelihood  = "hypergeometric",
+    N.units     = N_int,
+    alpha       = a_star,
+    beta        = b_star
+  )
+  pr$method                 <- "impartial"
+  pr$description$implicit.x <- prior_x
+  pr$description$implicit.n <- prior_n
+  pr$specifics              <- list(p.h1 = 0.5, p.h0 = 0.5)
+  pr
+}
+
 # Shared helper constructing a `jfa::auditPrior` object with normalized N.units
 .audit_make_jfa_prior <- function(prior_method, conf_level, materiality, expected_rate,
                                   likelihood, N_units, ir_val, cr_val, car_val,
@@ -48,11 +123,20 @@
   } else {
     NULL
   }
+  exp_r <- as.numeric(expected_rate)
+  if (identical(prior_method, "impartial") &&
+      identical(likelihood, "hypergeometric") &&
+      !is.null(nu) && is.finite(nu) && nu > 0 &&
+      !is.null(materiality) && is.numeric(materiality) && length(materiality) == 1L &&
+      is.finite(materiality) && materiality > 0 && materiality < 1 &&
+      length(exp_r) == 1L && is.finite(exp_r) && exp_r > 0 && exp_r < materiality) {
+    return(.audit_make_impartial_hypergeom_prior(conf_level, materiality, exp_r, nu))
+  }
   jfa::auditPrior(
     method      = prior_method,
     conf.level  = conf_level,
     materiality = materiality,
-    expected    = as.numeric(expected_rate),
+    expected    = exp_r,
     likelihood  = likelihood,
     N.units     = nu,
     ir          = ir_val,
