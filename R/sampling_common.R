@@ -2155,7 +2155,9 @@
       }
       p_est <- .plot_estimates(e_labels, e_mles, e_los, e_his, materiality = if (isTRUE(opts$materiality_test)) mat_val else NULL)
       if (!is.null(p_est)) {
-        sec$plot("plot_estimates", "Estimates", p_est, width = 460L, height = max(180L, as.integer(45L * length(e_labels))))
+        sec$plot("plot_estimates", "Estimates", p_est,
+                 width = max(360L, min(640L, as.integer(120L * length(e_labels)))),
+                 height = 320L)
       }
     }
 

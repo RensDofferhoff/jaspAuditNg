@@ -331,6 +331,195 @@
 # 4. Bayesian Prior & Posterior Distribution Plot
 # ---------------------------------------------------------------------------
 
+.audit_hypothesis_meta <- function(alternative) {
+  alt_s <- tolower(trimws(as.character(alternative %||% "less")[1L]))
+  if (identical(alt_s, "less")) {
+    return(list(h1 = "H\u208b", h0 = "H\u208a", bf = "BF\u208b\u208a", bf_inv = "BF\u208a\u208b", two_sided = FALSE))
+  }
+  if (identical(alt_s, "greater")) {
+    return(list(h1 = "H\u208a", h0 = "H\u208b", bf = "BF\u208a\u208b", bf_inv = "BF\u208b\u208a", two_sided = FALSE))
+  }
+  list(h1 = "H\u2081", h0 = "H\u2080", bf = "BF\u2081\u2080", bf_inv = "BF\u2080\u2081", two_sided = TRUE)
+}
+
+.audit_jeffreys_label <- function(bf10, h1_lbl, h0_lbl) {
+  if (bf10 == 1.0) return("No evidence")
+  if (bf10 == 0.0) return(paste("Extreme for", h0_lbl))
+  mag <- if (bf10 > 1.0) bf10 else (1.0 / bf10)
+  target <- if (bf10 > 1.0) h1_lbl else h0_lbl
+  strength <- if (mag < 3.0) {
+    "Anecdotal"
+  } else if (mag < 10.0) {
+    "Moderate"
+  } else if (mag < 30.0) {
+    "Strong"
+  } else if (mag < 100.0) {
+    "Very strong"
+  } else {
+    "Extreme"
+  }
+  paste(strength, "for", target)
+}
+
+.build_audit_prior_posterior_info <- function(grid, pr_y, po_y, bf10, point_est, stat_label,
+                                              ci_lo, ci_hi, ci_level, alternative,
+                                              materiality, x_upper,
+                                              width = 480L, height = 300L) {
+  hm <- .audit_hypothesis_meta(alternative)
+  param_lbl <- "Population misstatement (\u03b8)"
+
+  n_g <- length(grid)
+  curves_df <- data.frame(
+    x       = c(grid, grid),
+    density = c(pr_y, po_y),
+    curve   = c(rep("Prior", n_g), rep("Posterior", n_g)),
+    stringsAsFactors = FALSE
+  )
+  max_y <- max(c(pr_y, po_y, 1e-9), na.rm = TRUE)
+  y_top <- max_y * 1.22
+  x_sc <- jaspGraphsNg::vl_scale(domain = c(0.0, as.numeric(x_upper)), nice = (x_upper > 1.0))
+  y_sc <- jaspGraphsNg::vl_scale(domain = c(0.0, y_top))
+
+  curve_order <- c("Posterior", "Prior")
+  dash_range <- I(list(I(list(1, 0)), I(list(6, 4))))
+  lines_layer <- jaspGraphsNg::vl_chart(curves_df) |>
+    jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x          = jaspGraphsNg::vl_q("x", title = param_lbl, scale = x_sc),
+      y          = jaspGraphsNg::vl_q("density", title = "Density", scale = y_sc),
+      strokeDash = jaspGraphsNg::vl_n("curve", title = NULL, sort = curve_order,
+                                      scale = jaspGraphsNg::vl_scale(domain = curve_order, range = dash_range)),
+      color      = jaspGraphsNg::vl_n("curve", title = NULL, sort = curve_order),
+      tooltip    = list(
+        jaspGraphsNg::vl_tooltip("curve:N", title = "Distribution"),
+        jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = param_lbl),
+        jaspGraphsNg::vl_tooltip("density:Q", format = ".4f", title = "Density")
+      )
+    )
+  layers <- list(lines_layer)
+
+  if (isTRUE(hm$two_sided) && !is.null(materiality) && is.finite(materiality) && materiality > 0) {
+    null_pt <- as.numeric(materiality)
+    p0 <- stats::approx(grid, pr_y, xout = null_pt, rule = 2)$y
+    q0 <- stats::approx(grid, po_y, xout = null_pt, rule = 2)$y
+    if (is.finite(p0) && is.finite(q0)) {
+      null_lbl <- sprintf("%g", null_pt)
+      sd_df <- data.frame(
+        x       = c(null_pt, null_pt),
+        density = c(p0, q0),
+        point   = c(paste("Prior at", null_lbl), paste("Posterior at", null_lbl)),
+        stringsAsFactors = FALSE
+      )
+      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(sd_df) |>
+        jaspGraphsNg::vl_mark_point(size = 75, filled = TRUE, strokeWidth = 1.5, clip = TRUE) |>
+        jaspGraphsNg::vl_encode(
+          x     = jaspGraphsNg::vl_q("x", title = param_lbl, scale = x_sc),
+          y     = jaspGraphsNg::vl_q("density", title = "Density", scale = y_sc),
+          shape = jaspGraphsNg::vl_n("point", legend = NULL),
+          tooltip = list(
+            jaspGraphsNg::vl_tooltip("point:N", title = "Savage\u2013Dickey"),
+            jaspGraphsNg::vl_tooltip("density:Q", format = ".4f", title = "Density")
+          )
+        )
+    }
+  }
+
+  bar_y <- max_y * 1.12
+  ci_pct <- as.integer(round(ci_level * 100))
+  ci_df <- data.frame(lo = as.numeric(ci_lo), hi = as.numeric(ci_hi), y = bar_y)
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ci_df) |>
+    jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x  = jaspGraphsNg::vl_q("lo", title = param_lbl, scale = x_sc),
+      x2 = jaspGraphsNg::vl_field("hi"),
+      y  = jaspGraphsNg::vl_q("y", title = "Density", scale = y_sc)
+    )
+  ticks_df <- data.frame(
+    x     = c(as.numeric(ci_lo), as.numeric(ci_hi)),
+    y     = c(bar_y, bar_y),
+    label = c(sprintf("%d%% CI Lower", ci_pct), sprintf("%d%% CI Upper", ci_pct)),
+    stringsAsFactors = FALSE
+  )
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ticks_df) |>
+    jaspGraphsNg::vl_mark_tick(thickness = 2.0, size = 10, orient = "vertical", clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x = jaspGraphsNg::vl_q("x", title = param_lbl, scale = x_sc),
+      y = jaspGraphsNg::vl_q("y", title = "Density", scale = y_sc),
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip("label:N"),
+        jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "Value")
+      )
+    )
+  if (!is.null(point_est) && is.finite(point_est)) {
+    pt_df <- data.frame(x = as.numeric(point_est), y = bar_y, label = paste("Posterior", stat_label), stringsAsFactors = FALSE)
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(pt_df) |>
+      jaspGraphsNg::vl_mark_point(filled = TRUE, size = 65, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x = jaspGraphsNg::vl_q("x", title = param_lbl, scale = x_sc),
+        y = jaspGraphsNg::vl_q("y", title = "Density", scale = y_sc),
+        tooltip = list(
+          jaspGraphsNg::vl_tooltip("label:N"),
+          jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = stat_label)
+        )
+      )
+  }
+
+  main_chart <- jaspGraphsNg::vl_layer(layers) |>
+    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
+
+  lines_text <- c(
+    sprintf("%s = %s  (%s)", hm$bf, jaspGraphsNg::jg_format_bf_text(bf10, "BF10"),
+            .audit_jeffreys_label(bf10, hm$h1, hm$h0)),
+    sprintf("%s = %s", hm$bf_inv, jaspGraphsNg::jg_format_bf_text(bf10, "BF01"))
+  )
+  if (!is.null(point_est) && is.finite(point_est)) {
+    # Exact decimal half-to-even rounding to 3 decimals (matches Classic jfa: 0.0125 -> 0.012)
+    sc3 <- round(as.numeric(point_est) * 1000.0, 9L)
+    fl3 <- floor(sc3)
+    pt_disp <- (if (abs((sc3 - fl3) - 0.5) < 1e-9) {
+      if ((fl3 %% 2) == 0) fl3 else (fl3 + 1.0)
+    } else {
+      round(sc3)
+    }) / 1000.0
+    lines_text <- c(lines_text, sprintf("%s = %.3f, %d%% CI: [%.3f, %.3f]",
+                                        stat_label, pt_disp, ci_pct, as.numeric(ci_lo), as.numeric(ci_hi)))
+  } else {
+    lines_text <- c(lines_text, sprintf("%d%% CI: [%.3f, %.3f]", ci_pct, as.numeric(ci_lo), as.numeric(ci_hi)))
+  }
+
+  text_df <- data.frame(line = lines_text, row = seq.int(0L, length.out = length(lines_text)), stringsAsFactors = FALSE)
+  summary_panel <- jaspGraphsNg::vl_chart(text_df) |>
+    jaspGraphsNg::vl_mark_text(align = "left", baseline = "middle", fontSize = 11) |>
+    jaspGraphsNg::vl_encode(
+      x    = jaspGraphsNg::vl_value(6),
+      y    = jaspGraphsNg::vl_o("row", axis = NULL),
+      text = jaspGraphsNg::vl_text("line")
+    ) |>
+    jaspGraphsNg::vl_properties(width = max(180L, as.integer(width) - 190L), height = max(64L, length(lines_text) * 18L))
+
+  probs <- jaspGraphsNg::jg_bf_posterior_probs(bf10)
+  hyp_order <- c(paste("data |", hm$h1), paste("data |", hm$h0))
+  pizza_df <- data.frame(hypothesis = hyp_order, prob = probs, order = c(0L, 1L), stringsAsFactors = FALSE)
+  pizza_panel <- jaspGraphsNg::vl_chart(pizza_df) |>
+    jaspGraphsNg::vl_mark_arc(outerRadius = 33L, strokeWidth = 0L) |>
+    jaspGraphsNg::vl_encode(
+      theta = jaspGraphsNg::vl_q("prob", stack = TRUE),
+      order = jaspGraphsNg::vl_q("order"),
+      color = jaspGraphsNg::vl_n("hypothesis", title = NULL, sort = hyp_order,
+                                 legend = jaspGraphsNg::vl_legend(orient = "right", labelFontSize = 10, symbolSize = 60)),
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip("hypothesis:N", title = "Evidence"),
+        jaspGraphsNg::vl_tooltip("prob:Q", format = ".1%", title = "P(H | data)")
+      )
+    ) |>
+    jaspGraphsNg::vl_properties(width = 76L, height = 76L)
+
+  header <- jaspGraphsNg::vl_hconcat(summary_panel, pizza_panel, spacing = 12L) |>
+    jaspGraphsNg::vl_resolve_scale(color = "independent")
+  jaspGraphsNg::vl_vconcat(header, main_chart, spacing = 6L) |>
+    jaspGraphsNg::vl_resolve_scale(color = "independent", shape = "independent", strokeDash = "independent")
+}
+
 .plot_audit_prior_posterior <- function(prior_obj, posterior_obj = NULL,
                                         materiality = NULL, conf_level = 0.95,
                                         alternative = "less",
@@ -459,27 +648,31 @@
     ))
   }
 
-  bf10  <- suppressWarnings(as.numeric(posterior_obj$hypotheses$bf.h1 %||% NA_real_))
-  st    <- posterior_obj$statistics
-  med   <- suppressWarnings(as.numeric(st$median %||% NA_real_))
+  bf10   <- suppressWarnings(as.numeric(posterior_obj$hypotheses$bf.h1 %||% NA_real_))
+  st     <- posterior_obj$statistics
+  mode_v <- suppressWarnings(as.numeric(st$mode %||% NA_real_))
+  med_v  <- suppressWarnings(as.numeric(st$median %||% NA_real_))
+  if (length(mode_v) == 1L && is.finite(mode_v)) {
+    point_est  <- mode_v
+    stat_label <- "Mode"
+  } else if (length(med_v) == 1L && is.finite(med_v)) {
+    point_est  <- med_v
+    stat_label <- "Median"
+  } else {
+    point_est  <- NULL
+    stat_label <- "Mode"
+  }
   ci_lo <- suppressWarnings(as.numeric(st$lb %||% 0.0))
   ci_hi <- suppressWarnings(as.numeric(st$ub %||% NA_real_))
 
   if (isTRUE(show_info) && is.finite(bf10) && bf10 > 0 && is.finite(ci_hi)) {
-    hyp_label <- jaspBayesNg::jb_normalize_hypothesis(alternative)
-    null_pt <- if (!is.null(materiality) && is.finite(materiality) && materiality > 0) materiality else 0.0
-    pr_m <- stats::approx(grid, pr_y, xout = null_pt, rule = 2)$y
-    po_m <- stats::approx(grid, po_y, xout = null_pt, rule = 2)$y
-    return(jaspGraphsNg::jg_prior_and_posterior(
-      x = grid, prior_density = pr_y, posterior_density = po_y,
-      bf10 = bf10, median = if (is.finite(med)) med else NULL,
-      ci_lower = if (is.finite(ci_lo)) ci_lo else 0.0, ci_upper = ci_hi, ci_level = conf_level,
-      prior_at_zero = if (is.finite(pr_m)) pr_m else NULL,
-      posterior_at_zero = if (is.finite(po_m)) po_m else NULL,
-      null_x = null_pt, parameter_label = param_lbl,
-      hypothesis = hyp_label, bf_type = "BF10",
-      show_savage_dickey = identical(hyp_label, "two-sided"),
-      width = 480L, height = 320L
+    return(.build_audit_prior_posterior_info(
+      grid = grid, pr_y = pr_y, po_y = po_y, bf10 = bf10,
+      point_est = point_est, stat_label = stat_label,
+      ci_lo = if (is.finite(ci_lo)) ci_lo else 0.0, ci_hi = ci_hi,
+      ci_level = conf_level, alternative = alternative,
+      materiality = materiality, x_upper = x_upper,
+      width = 480L, height = 300L
     ))
   }
 
@@ -599,20 +792,73 @@
   ok <- is.finite(estimates) & is.finite(lowers) & is.finite(uppers)
   if (!any(ok)) return(NULL)
   lbls <- as.character(labels[ok])
-  has_mat <- !is.null(materiality) && is.finite(materiality) && materiality > 0 && materiality < 1
-  jaspGraphsNg::jg_forest_plot(
-    labels          = lbls,
-    estimates       = as.numeric(estimates[ok]),
-    ci_lower        = as.numeric(lowers[ok]),
-    ci_upper        = as.numeric(uppers[ok]),
-    zero_line       = has_mat,
-    reference_value = if (has_mat) as.numeric(materiality) else 0.0,
-    value_label     = "Misstatement",
-    label_title     = "Group",
-    interval_label  = "",
-    width           = 460L,
-    height          = max(180L, as.integer(45L * length(lbls)))
-  )
+  ests <- as.numeric(estimates[ok])
+  los  <- as.numeric(lowers[ok])
+  his  <- as.numeric(uppers[ok])
+
+  has_mat <- !is.null(materiality) && is.finite(materiality) && materiality > 0
+  all_vals <- c(ests, los, his, if (has_mat) as.numeric(materiality))
+  max_v <- max(all_vals[is.finite(all_vals)], 1.0, na.rm = TRUE)
+  if (max_v <= 1.0) {
+    y_top   <- 1.0
+    y_scale <- jaspGraphsNg::vl_scale(domain = c(0.0, 1.0), zero = TRUE, nice = FALSE)
+    y_axis  <- jaspGraphsNg::vl_axis(title = "Misstatement", values = c(0.0, 0.2, 0.4, 0.6, 0.8, 1.0), format = ".1f")
+  } else {
+    y_brks <- jaspGraphsNg::jg_pretty_breaks(0.0, max_v * 1.05, n = 6L)
+    y_brks <- y_brks[is.finite(y_brks) & y_brks >= 0.0]
+    y_top  <- max(max_v * 1.05, if (length(y_brks) > 0L) max(y_brks) else max_v * 1.05)
+    y_scale <- jaspGraphsNg::vl_scale(domain = c(0.0, y_top), zero = TRUE, nice = FALSE)
+    y_axis  <- if (length(y_brks) >= 2L) {
+      jaspGraphsNg::vl_axis(title = "Misstatement", values = as.numeric(y_brks))
+    } else {
+      jaspGraphsNg::vl_axis(title = "Misstatement")
+    }
+  }
+
+  x_enc <- jaspGraphsNg::vl_n("label", sort = lbls, title = NULL, axis = jaspGraphsNg::vl_axis(labelAngle = 0L))
+  df <- data.frame(label = lbls, est = ests, lo = los, hi = his, stringsAsFactors = FALSE)
+
+  layers <- list()
+  if (has_mat && as.numeric(materiality) < y_top) {
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(m = as.numeric(materiality))) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(4, 4), strokeWidth = 1.4, color = "#DC2626", clip = TRUE) |>
+      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("m", scale = y_scale, axis = y_axis))
+  }
+
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df) |>
+    jaspGraphsNg::vl_mark_rule(strokeWidth = 1.8, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x  = x_enc,
+      y  = jaspGraphsNg::vl_q("lo", scale = y_scale, axis = y_axis),
+      y2 = jaspGraphsNg::vl_field("hi")
+    )
+
+  cap_df <- data.frame(label = c(lbls, lbls), y = c(los, his), stringsAsFactors = FALSE)
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(cap_df) |>
+    jaspGraphsNg::vl_mark_tick(orient = "horizontal", thickness = 1.8, size = 24, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x = x_enc,
+      y = jaspGraphsNg::vl_q("y", scale = y_scale, axis = y_axis)
+    )
+
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df) |>
+    jaspGraphsNg::vl_mark_point(filled = TRUE, size = 80, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x = x_enc,
+      y = jaspGraphsNg::vl_q("est", scale = y_scale, axis = y_axis),
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip("label:N", title = "Group"),
+        jaspGraphsNg::vl_tooltip("est:Q", title = "Estimate", format = ".4f"),
+        jaspGraphsNg::vl_tooltip("lo:Q", title = "Lower", format = ".4f"),
+        jaspGraphsNg::vl_tooltip("hi:Q", title = "Upper", format = ".4f")
+      )
+    )
+
+  do.call(jaspGraphsNg::vl_layer, layers) |>
+    jaspGraphsNg::vl_properties(
+      width  = max(360L, min(640L, as.integer(120L * length(lbls)))),
+      height = 320L
+    )
 }
 
 # ---------------------------------------------------------------------------
@@ -1590,7 +1836,7 @@
                   "Accuracy Parity", "Positive: Costly error?", "Negative: Costly error?",
                   "Predictive Rate Parity", "Equal Opportunity", "Specificity Parity",
                   "NPV Parity", "FPR Parity", "FNR Parity"),
-    placement = c("above", "below", "right", "below", "left", "right", "below", "left", "left",
+    placement = c("above", "below", "above_right", "below", "above_left", "above_right", "below", "above_left", "left",
                   "below", "below", "below", "below", "below", "below"),
     stringsAsFactors = FALSE
   )
@@ -1612,13 +1858,23 @@
 
   pos_x <- stats::setNames(nodes$x, nodes$id)
   pos_y <- stats::setNames(nodes$y, nodes$id)
+  # Anchor every edge strictly on the outer perimeter of the square node boxes (size=420 -> half ~11px)
+  box_hx <- 11.0 / (760.0 / 14.0)
+  box_hy <- 11.0 / (480.0 / 10.6)
+  ex1 <- unname(pos_x[edges$src])
+  ey1 <- unname(pos_y[edges$src])
+  ex2 <- unname(pos_x[edges$dst])
+  ey2 <- unname(pos_y[edges$dst])
+  edx <- ex2 - ex1
+  edy <- ey2 - ey1
+  t_clip <- pmin(0.45, 1.0 / pmax(abs(edx) / box_hx, abs(edy) / box_hy, 1e-9))
   e_df <- data.frame(
-    x     = unname(pos_x[edges$src]),
-    y     = unname(pos_y[edges$src]),
-    x2    = unname(pos_x[edges$dst]),
-    y2    = unname(pos_y[edges$dst]),
-    lx    = 0.5 * (unname(pos_x[edges$src]) + unname(pos_x[edges$dst])) + edges$ox,
-    ly    = 0.5 * (unname(pos_y[edges$src]) + unname(pos_y[edges$dst])) + edges$oy,
+    x     = ex1 + t_clip * edx,
+    y     = ey1 + t_clip * edy,
+    x2    = ex2 - t_clip * edx,
+    y2    = ey2 - t_clip * edy,
+    lx    = 0.5 * (ex1 + ex2) + edges$ox,
+    ly    = 0.5 * (ey1 + ey2) + edges$oy,
     lbl   = edges$lbl,
     align = edges$align,
     state = ifelse(active_edges, "Selected", "Ignored"),
@@ -1681,10 +1937,12 @@
   layers[[length(layers) + 1L]] <- boxes
 
   place_cfg <- list(
-    above = list(align = "center", baseline = "bottom", dx = 0L, dy = -16L),
-    below = list(align = "center", baseline = "top",    dx = 0L, dy = 16L),
-    left  = list(align = "right",  baseline = "middle", dx = -15L, dy = -2L),
-    right = list(align = "left",   baseline = "middle", dx = 15L,  dy = -2L)
+    above       = list(align = "center", baseline = "bottom", dx = 0L,   dy = -16L),
+    below       = list(align = "center", baseline = "top",    dx = 0L,   dy = 16L),
+    left        = list(align = "right",  baseline = "middle", dx = -18L, dy = 0L),
+    right       = list(align = "left",   baseline = "middle", dx = 18L,  dy = 0L),
+    above_left  = list(align = "right",  baseline = "bottom", dx = -14L, dy = -12L),
+    above_right = list(align = "left",   baseline = "bottom", dx = 14L,  dy = -12L)
   )
   for (pl in names(place_cfg)) {
     sub_n <- n_df[n_df$placement == pl, , drop = FALSE]
