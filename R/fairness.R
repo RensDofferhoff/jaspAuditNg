@@ -688,7 +688,7 @@ auditClassicalFairnessWorkflow <- jaspNg::jasp_analysis(
     if (isTRUE(opts$workflow_plot)) {
       p_wf <- .plot_fairness_workflow(chosen_measure, path_tags)
       if (!is.null(p_wf)) {
-        sec$plot("workflow_plot", "Decision-Making Workflow Plot", p_wf, width = 620L, height = 440L)
+        sec$plot("workflow_plot", "Decision-Making Workflow Plot", p_wf, width = 760L, height = 480L)
       }
     }
   })
