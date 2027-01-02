@@ -642,52 +642,229 @@
 # 9. Sequential Bayes Factor Plot (Single-Series & Multi-Prior Series)
 # ---------------------------------------------------------------------------
 
+.audit_format_bf_compact <- function(val, is_log = FALSE) {
+  if (!is.finite(val)) return(if (is.na(val)) "NaN" else if (val > 0) "\u221e" else "-\u221e")
+  if (isTRUE(is_log)) return(sprintf("%.3f", val))
+  if (val == 0.0) return("< 1e-300")
+  if (val >= 1000.0 || val < 0.001) return(sprintf("%.2e", val))
+  sprintf("%.3f", val)
+}
+
+.audit_jeffreys_right_margin_panel <- function(y_dom_lo, y_dom_hi, bft, height = 320L, width = 104L) {
+  is_log  <- identical(bft, "LogBF10")
+  top_lbl <- if (identical(bft, "BF01")) "H\u2080" else "H\u2081"
+  bot_lbl <- if (identical(bft, "BF01")) "H\u2081" else "H\u2080"
+
+  to_y <- function(bf_pos) if (is_log) log(bf_pos) else bf_pos
+  to_px <- function(yv) {
+    if (is_log) {
+      span <- max(1e-9, y_dom_hi - y_dom_lo)
+      as.numeric(height) * (y_dom_hi - yv) / span
+    } else {
+      lo_l <- log10(max(1e-300, y_dom_lo))
+      hi_l <- log10(max(1e-300, y_dom_hi))
+      span <- max(1e-9, hi_l - lo_l)
+      as.numeric(height) * (hi_l - log10(max(1e-300, yv))) / span
+    }
+  }
+
+  cutoffs_raw <- c(1 / 100, 1 / 30, 1 / 10, 1 / 3, 3, 10, 30, 100)
+  cut_y <- vapply(cutoffs_raw, to_y, numeric(1L))
+  cut_in <- cut_y[cut_y > y_dom_lo & cut_y < y_dom_hi]
+
+  b_lo   <- c(100, 1e-300, 1, 1 / 3, 3, 1 / 10, 10, 1 / 30, 30, 1 / 100)
+  b_hi   <- c(1e300, 1 / 100, 3, 1, 10, 1 / 3, 30, 1 / 10, 100, 1 / 30)
+  b_lbl  <- c(
+    sprintf("Extreme (%s)", top_lbl),     sprintf("Extreme (%s)", bot_lbl),
+    sprintf("Anecdotal (%s)", top_lbl),   sprintf("Anecdotal (%s)", bot_lbl),
+    sprintf("Moderate (%s)", top_lbl),    sprintf("Moderate (%s)", bot_lbl),
+    sprintf("Strong (%s)", top_lbl),      sprintf("Strong (%s)", bot_lbl),
+    sprintf("Very strong (%s)", top_lbl), sprintf("Very strong (%s)", bot_lbl)
+  )
+  b_prio <- c(0L, 0L, 1L, 1L, 2L, 2L, 3L, 3L, 4L, 4L)
+
+  cand_prio <- integer(0); cand_px <- numeric(0); cand_y <- numeric(0); cand_txt <- character(0)
+  for (i in seq_along(b_lo)) {
+    ylo <- max(if (b_lo[i] > 1e-200) to_y(b_lo[i]) else y_dom_lo, y_dom_lo)
+    yhi <- min(if (b_hi[i] < 1e200) to_y(b_hi[i]) else y_dom_hi, y_dom_hi)
+    if (yhi <= ylo) next
+    band_px <- abs(to_px(ylo) - to_px(yhi))
+    if (band_px < 12.0) next
+    ymid <- if (is_log) 0.5 * (ylo + yhi) else sqrt(ylo * yhi)
+    cand_prio <- c(cand_prio, b_prio[i])
+    cand_px   <- c(cand_px, to_px(ymid))
+    cand_y    <- c(cand_y, ymid)
+    cand_txt  <- c(cand_txt, b_lbl[i])
+  }
+
+  if (length(cand_y) == 0L) return(list(cut_in = cut_in, panel = NULL))
+  ord <- order(cand_prio, cand_px)
+  acc_px <- numeric(0); acc_y <- numeric(0); acc_txt <- character(0)
+  for (idx in ord) {
+    if (length(acc_px) == 0L || all(abs(cand_px[idx] - acc_px) >= 14.0)) {
+      acc_px  <- c(acc_px, cand_px[idx])
+      acc_y   <- c(acc_y, cand_y[idx])
+      acc_txt <- c(acc_txt, cand_txt[idx])
+    }
+  }
+  if (length(acc_y) == 0L) return(list(cut_in = cut_in, panel = NULL))
+
+  y_sc <- if (is_log) {
+    jaspGraphsNg::vl_scale(type = "linear", domain = c(y_dom_lo, y_dom_hi), nice = FALSE)
+  } else {
+    jaspGraphsNg::vl_scale(type = "log", domain = c(y_dom_lo, y_dom_hi), nice = FALSE)
+  }
+
+  ev_layers <- list()
+  ref_val <- if (is_log) 0.0 else 1.0
+  if (y_dom_lo <= ref_val && ref_val <= y_dom_hi) {
+    ev_layers[[length(ev_layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = ref_val)) |>
+      jaspGraphsNg::vl_mark_rule(opacity = 0.45, strokeWidth = 1.0, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", axis = NULL, scale = y_sc))
+  }
+  if (length(cut_in) > 0L) {
+    ev_layers[[length(ev_layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = cut_in)) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(3, 3), opacity = 0.25, strokeWidth = 0.9, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", axis = NULL, scale = y_sc))
+  }
+  lbl_df <- data.frame(y = acc_y, evidence = acc_txt, stringsAsFactors = FALSE)
+  ev_layers[[length(ev_layers) + 1L]] <- jaspGraphsNg::vl_chart(lbl_df) |>
+    jaspGraphsNg::vl_mark_text(align = "left", baseline = "middle", fontSize = 9.5, opacity = 0.78, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x    = jaspGraphsNg::vl_value(4),
+      y    = jaspGraphsNg::vl_q("y", axis = NULL, scale = y_sc),
+      text = jaspGraphsNg::vl_text("evidence")
+    )
+
+  panel <- do.call(jaspGraphsNg::vl_layer, ev_layers) |>
+    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
+  list(cut_in = cut_in, panel = panel)
+}
+
 .plot_sequential_bf <- function(n_vals, bf_vals, bf_type = "BF10",
                                 extra_series = NULL, hypothesis = "two-sided") {
   ns  <- as.integer(n_vals)
   bfs <- as.numeric(bf_vals)
   bft <- .audit_norm_bf_type(bf_type)
+  is_log <- identical(bft, "LogBF10")
   has_extra <- !is.null(extra_series) && length(extra_series) > 0L
 
   ok <- is.finite(bfs) & bfs > 0
-  if (sum(ok) >= 2L) {
-    rob_curves <- NULL
-    if (has_extra) {
-      rob_curves <- list()
-      for (lbl in names(extra_series)) {
-        arr <- as.numeric(extra_series[[lbl]])
-        k_len <- min(length(ns), length(arr))
-        if (k_len < 1L) next
-        ok_s <- is.finite(arr[seq_len(k_len)]) & arr[seq_len(k_len)] > 0
-        if (any(ok_s)) {
-          rob_curves[[lbl]] <- list(n = ns[seq_len(k_len)][ok_s], bf10 = arr[seq_len(k_len)][ok_s])
-        }
-      }
-      if (length(rob_curves) == 0L) rob_curves <- NULL
-    }
+  if (!has_extra && sum(ok) >= 2L) {
     return(jaspGraphsNg::jg_bf_sequential(
       n                   = ns[ok],
       bf10                = bfs[ok],
       hypothesis          = jaspBayesNg::jb_normalize_hypothesis(hypothesis),
       bf_type             = bft,
-      robustness_curves   = rob_curves,
+      robustness_curves   = NULL,
       show_evidence_bands = TRUE,
-      show_pizza          = !has_extra,
+      show_pizza          = TRUE,
       width               = 480L,
       height              = 320L
     ))
   }
 
-  # Degenerate fallback when fewer than 2 finite positive BFs exist
-  is_log <- identical(bft, "LogBF10")
-  df <- data.frame(n = 1L, bf = if (is_log) 0.0 else 1.0, series = "User prior", stringsAsFactors = FALSE)
-  jaspGraphsNg::jg_curve_with_bands(
-    df = df, x = "n", y = "bf", group = "series",
-    hlines = if (is_log) 0.0 else 1.0,
-    x_label = "Sample size (n)", y_label = jaspBayesNg::jb_bf_header(bft),
-    group_label = "Prior", y_scale = if (is_log) "linear" else "log",
-    width = 480L, height = 320L, show_legend = TRUE
-  )
+  # Multi-series sequential BF chart with clean right-margin evidence band (zero curve overlap)
+  series_list <- c(list(`User prior` = bfs), if (has_extra) extra_series else list())
+  order_vec <- names(series_list)
+  parts <- list()
+  all_y <- numeric(0)
+  for (lbl in order_vec) {
+    arr <- as.numeric(series_list[[lbl]])
+    k_len <- min(length(ns), length(arr))
+    if (k_len < 1L) next
+    raw_v <- arr[seq_len(k_len)]
+    ok_s <- is.finite(raw_v) & raw_v > 0
+    if (!any(ok_s)) next
+    yv <- jaspBayesNg::jb_recode_bf(raw_v[ok_s], bf_type = bft)
+    ok2 <- is.finite(yv) & (is_log | yv > 0)
+    if (!any(ok2)) next
+    parts[[length(parts) + 1L]] <- data.frame(
+      n = ns[seq_len(k_len)][ok_s][ok2],
+      bf = yv[ok2],
+      series = rep(lbl, sum(ok2)),
+      stringsAsFactors = FALSE
+    )
+    all_y <- c(all_y, yv[ok2])
+  }
+
+  ref_val <- if (is_log) 0.0 else 1.0
+  y_title <- jaspBayesNg::jb_bf_header(bft)
+  if (length(parts) == 0L) {
+    df <- data.frame(n = 0L, bf = ref_val, series = "User prior", stringsAsFactors = FALSE)
+    order_vec <- "User prior"
+    all_y <- ref_val
+  } else {
+    df <- do.call(rbind, parts)
+    order_vec <- order_vec[order_vec %in% unique(df$series)]
+  }
+
+  if (is_log) {
+    lo_raw <- min(c(all_y, ref_val))
+    hi_raw <- max(c(all_y, ref_val))
+    pad <- max(0.5, 0.08 * (hi_raw - lo_raw))
+    y_dom_lo <- lo_raw - pad
+    y_dom_hi <- hi_raw + pad
+    y_sc <- jaspGraphsNg::vl_scale(type = "linear", domain = c(y_dom_lo, y_dom_hi), nice = FALSE)
+  } else {
+    pos_y <- c(all_y[all_y > 0], 1.0)
+    lo_exp <- floor(log10(min(pos_y)))
+    hi_exp <- ceiling(log10(max(pos_y)))
+    if (hi_exp <= lo_exp) hi_exp <- lo_exp + 1
+    y_dom_lo <- 10^lo_exp
+    y_dom_hi <- 10^hi_exp
+    y_sc <- jaspGraphsNg::vl_scale(type = "log", domain = c(y_dom_lo, y_dom_hi), nice = FALSE)
+  }
+
+  pal <- c("#0F172A", "#64748B", "#D97706", "#2563EB", "#059669", "#9333EA")
+  dash_pal <- list(I(list(1, 0)), I(list(2, 2)), I(list(6, 4)), I(list(8, 3, 2, 3)), I(list(4, 2)), I(list(10, 4)))
+  n_ord <- length(order_vec)
+  col_rng <- pal[((seq_len(n_ord) - 1L) %% length(pal)) + 1L]
+  dash_rng <- I(lapply(seq_len(n_ord), function(k) dash_pal[[((k - 1L) %% length(dash_pal)) + 1L]]))
+
+  ev <- .audit_jeffreys_right_margin_panel(y_dom_lo, y_dom_hi, bft = bft, height = 320L, width = 104L)
+
+  main_layers <- list()
+  if (length(ev$cut_in) > 0L) {
+    main_layers[[length(main_layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = ev$cut_in)) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(3, 3), opacity = 0.28, strokeWidth = 1.0, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc))
+  }
+  main_layers[[length(main_layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = ref_val)) |>
+    jaspGraphsNg::vl_mark_rule(opacity = 0.65, strokeWidth = 1.2, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc))
+
+  main_layers[[length(main_layers) + 1L]] <- jaspGraphsNg::vl_chart(df) |>
+    jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x          = jaspGraphsNg::vl_q("n", title = "Sample size (n)"),
+      y          = jaspGraphsNg::vl_q("bf", title = y_title, scale = y_sc),
+      color      = jaspGraphsNg::vl_n(
+        "series", title = "Prior", sort = order_vec,
+        scale  = jaspGraphsNg::jg_discrete_color_scale(order_vec, custom_colors = col_rng),
+        legend = jaspGraphsNg::vl_legend(title = "Prior", labelLimit = 0L)
+      ),
+      strokeDash = jaspGraphsNg::vl_n(
+        "series", title = "Prior", sort = order_vec,
+        scale  = jaspGraphsNg::vl_scale(domain = I(as.list(order_vec)), range = dash_rng),
+        legend = jaspGraphsNg::vl_legend(title = "Prior", labelLimit = 0L)
+      ),
+      tooltip    = list(
+        jaspGraphsNg::vl_tooltip("series:N", title = "Prior"),
+        jaspGraphsNg::vl_tooltip("n:Q", title = "n"),
+        jaspGraphsNg::vl_tooltip("bf:Q", title = y_title, format = ".3g")
+      )
+    )
+
+  main_chart <- do.call(jaspGraphsNg::vl_layer, main_layers) |>
+    jaspGraphsNg::vl_resolve_scale(color = "shared", strokeDash = "shared") |>
+    jaspGraphsNg::vl_resolve_legend(color = "shared", strokeDash = "shared") |>
+    jaspGraphsNg::vl_properties(width = 430L, height = 320L)
+
+  if (!is.null(ev$panel)) {
+    return(jaspGraphsNg::vl_hconcat(main_chart, ev$panel, spacing = 4L))
+  }
+  main_chart
 }
 
 # ---------------------------------------------------------------------------
@@ -809,6 +986,23 @@
           y = jaspGraphsNg::vl_q("lb", title = "Relative frequency"),
           y2 = jaspGraphsNg::vl_field("ub")
         )
+      cap_df <- data.frame(
+        digit = c(ci_df$digit, ci_df$digit),
+        y     = c(ci_df$lb, ci_df$ub),
+        stringsAsFactors = FALSE
+      )
+      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(cap_df) |>
+        jaspGraphsNg::vl_mark_tick(
+          orient = "horizontal",
+          thickness = 1.4,
+          size = if (length(digits) <= 15L) 10 else 4,
+          color = "#1E293B",
+          clip = TRUE
+        ) |>
+        jaspGraphsNg::vl_encode(
+          x = jaspGraphsNg::vl_o("digit", sort = d_strs, title = digit_label),
+          y = jaspGraphsNg::vl_q("y", title = "Relative frequency")
+        )
     }
   }
   layers <- c(layers, list(obs_line, obs_pts))
@@ -825,30 +1019,124 @@
   bft     <- .audit_norm_bf_type(bf_type)
   is_log  <- identical(bft, "LogBF10")
   y_title <- jaspBayesNg::jb_bf_header(bft)
+  ref_val <- if (is_log) 0.0 else 1.0
 
   cs <- as.numeric(concentrations); bs <- as.numeric(bf10_vals)
   ok <- is.finite(cs) & is.finite(bs) & bs > 0
   vals <- if (any(ok)) jaspBayesNg::jb_recode_bf(bs[ok], bf_type = bft) else numeric(0)
   ok2 <- is.finite(vals) & (is_log | vals > 0)
   df <- if (any(ok2)) {
-    data.frame(concentration = cs[ok][ok2], bf = vals[ok2])
+    d <- data.frame(concentration = cs[ok][ok2], bf = vals[ok2])
+    d[order(d$concentration), , drop = FALSE]
   } else {
-    data.frame(concentration = as.numeric(user_concentration), bf = if (is_log) 0.0 else 1.0)
+    data.frame(concentration = as.numeric(user_concentration), bf = ref_val)
   }
 
-  idx_u <- which.min(abs(df$concentration - as.numeric(user_concentration)))
-  u_df  <- data.frame(concentration = as.numeric(user_concentration), bf = df$bf[idx_u],
-                      label = sprintf("User \u03b1 = %g", as.numeric(user_concentration)),
-                      stringsAsFactors = FALSE)
+  c_min <- min(df$concentration)
+  c_max <- max(df$concentration)
+  if (c_max <= c_min) { c_min <- c_min - 1.0; c_max <- c_max + 1.0 }
+  c_pad <- max(1.0, 0.015 * (c_max - c_min))
+  x_sc <- jaspGraphsNg::vl_scale(domain = c(max(0.0, c_min - c_pad), c_max + c_pad), zero = FALSE, nice = FALSE)
 
-  jaspGraphsNg::jg_curve_with_bands(
-    df = df, x = "concentration", y = "bf",
-    hlines = if (is_log) 0.0 else 1.0,
-    points_df = u_df,
-    x_label = "Dirichlet concentration (\u03b1)", y_label = y_title,
-    y_scale = if (is_log) "linear" else "log",
-    width = 480L, height = 320L
+  y_min_d <- min(df$bf); y_max_d <- max(df$bf)
+  if (is_log) {
+    show_ref <- (y_min_d - 2.0 <= 0.0 && 0.0 <= y_max_d + 2.0)
+    y_sc <- jaspGraphsNg::vl_scale(type = "linear")
+  } else {
+    show_ref <- (y_min_d <= 100.0 && y_max_d >= 0.01)
+    if (show_ref) {
+      y_sc <- jaspGraphsNg::vl_scale(type = "log")
+    } else {
+      lo_exp <- floor(log10(max(1e-300, y_min_d)))
+      hi_exp <- ceiling(log10(max(1e-300, y_max_d)))
+      if (hi_exp <= lo_exp) hi_exp <- lo_exp + 1
+      y_sc <- jaspGraphsNg::vl_scale(type = "log", domain = c(10^lo_exp, 10^hi_exp), nice = FALSE)
+    }
+  }
+
+  # Key reference markers shown cleanly in legend (zero floating text colliding with curve)
+  idx_max <- which.max(df$bf)
+  idx_u   <- which.min(abs(df$concentration - as.numeric(user_concentration)))
+  m_lbls <- c(
+    sprintf("Max %s (\u03b1 = %g): %s", y_title, df$concentration[idx_max], .audit_format_bf_compact(df$bf[idx_max], is_log)),
+    sprintf("User prior (\u03b1 = %g): %s", as.numeric(user_concentration), .audit_format_bf_compact(df$bf[idx_u], is_log))
   )
+  m_cs   <- c(df$concentration[idx_max], as.numeric(user_concentration))
+  m_bfs  <- c(df$bf[idx_max], df$bf[idx_u])
+  m_cols <- c("#DC2626", "#2563EB")
+  m_shps <- c("circle", "diamond")
+
+  anchors <- list(
+    list(c = 1.0,  name = "Uniform (\u03b1 = 1)",           col = "#0F172A", shp = "square"),
+    list(c = 10.0, name = "Concentrated (\u03b1 = 10)",     col = "#059669", shp = "triangle-up"),
+    list(c = 50.0, name = "Ultraconcentrated (\u03b1 = 50)", col = "#D97706", shp = "triangle-down")
+  )
+  for (an in anchors) {
+    if (an$c >= c_min - 1e-9 && an$c <= c_max + 1e-9) {
+      ai <- which.min(abs(df$concentration - an$c))
+      if (abs(df$concentration[ai] - an$c) <= 1.0) {
+        m_lbls <- c(m_lbls, sprintf("%s: %s", an$name, .audit_format_bf_compact(df$bf[ai], is_log)))
+        m_cs   <- c(m_cs, df$concentration[ai])
+        m_bfs  <- c(m_bfs, df$bf[ai])
+        m_cols <- c(m_cols, an$col)
+        m_shps <- c(m_shps, an$shp)
+      }
+    }
+  }
+  # Draw User prior and Max BF on top of anchor markers while preserving legend order
+  draw_ord <- c(if (length(m_lbls) > 2L) seq.int(3L, length(m_lbls)) else integer(0), 2L, 1L)
+  m_df <- data.frame(
+    label = m_lbls[draw_ord],
+    concentration = m_cs[draw_ord],
+    bf = m_bfs[draw_ord],
+    stringsAsFactors = FALSE
+  )
+
+  curve_layer <- jaspGraphsNg::vl_chart(df) |>
+    jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, color = "#0F172A", clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x = jaspGraphsNg::vl_q("concentration", title = "Dirichlet concentration (\u03b1)", scale = x_sc),
+      y = jaspGraphsNg::vl_q("bf", title = y_title, scale = y_sc),
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip("concentration:Q", title = "\u03b1", format = ".2f"),
+        jaspGraphsNg::vl_tooltip("bf:Q", title = y_title, format = ".3g")
+      )
+    )
+
+  pts_layer <- jaspGraphsNg::vl_chart(m_df) |>
+    jaspGraphsNg::vl_mark_point(filled = TRUE, size = 90, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x = jaspGraphsNg::vl_q("concentration", title = "Dirichlet concentration (\u03b1)", scale = x_sc),
+      y = jaspGraphsNg::vl_q("bf", title = y_title, scale = y_sc),
+      color = jaspGraphsNg::vl_n(
+        "label", title = "Prior", sort = m_lbls,
+        scale  = jaspGraphsNg::jg_discrete_color_scale(m_lbls, custom_colors = m_cols),
+        legend = jaspGraphsNg::vl_legend(title = "Prior", labelLimit = 0L)
+      ),
+      shape = jaspGraphsNg::vl_n(
+        "label", title = "Prior", sort = m_lbls,
+        scale  = jaspGraphsNg::vl_scale(domain = I(as.list(m_lbls)), range = I(as.list(m_shps))),
+        legend = jaspGraphsNg::vl_legend(title = "Prior", labelLimit = 0L)
+      ),
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip("label:N", title = "Prior"),
+        jaspGraphsNg::vl_tooltip("concentration:Q", title = "\u03b1", format = ".2f"),
+        jaspGraphsNg::vl_tooltip("bf:Q", title = y_title, format = ".3g")
+      )
+    )
+
+  layers <- list()
+  if (isTRUE(show_ref)) {
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = ref_val)) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(4, 4), color = "#64748B", clip = TRUE) |>
+      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc))
+  }
+  layers <- c(layers, list(curve_layer, pts_layer))
+
+  do.call(jaspGraphsNg::vl_layer, layers) |>
+    jaspGraphsNg::vl_resolve_scale(color = "shared", shape = "shared") |>
+    jaspGraphsNg::vl_resolve_legend(color = "shared", shape = "shared") |>
+    jaspGraphsNg::vl_properties(width = 460L, height = 320L)
 }
 
 # ---------------------------------------------------------------------------

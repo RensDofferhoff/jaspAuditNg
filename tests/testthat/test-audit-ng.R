@@ -747,6 +747,53 @@ testthat::test_that("Layer 1.10: auditClassicalBenfordsLaw parity vs jfa::digit_
   testthat::expect_equal(length(ftab$rows), 9L)
   testthat::expect_equal(ftab$rows[[1L]]$count, as.integer(ref_dt$observed[1L]))
   testthat::expect_true(!is.null(.audit_find_table(r_bf$document$nodes, "match_table")))
+
+  # Verify Benford plots: CI error bars + caps + legend, [1, 101] robustness without
+  # curve-colliding text, and 4-prior sequential plot with right-margin evidence band.
+  bf_plots <- .audit_collect_plots(r_bf$document$nodes)
+  by_id <- stats::setNames(bf_plots, vapply(bf_plots, function(p) p$id, character(1L)))
+
+  oe_layers <- unclass(by_id[["benfords_law_plot"]]$spec$layer)
+  oe_marks <- vapply(oe_layers, function(ly) ly$mark$type, character(1L))
+  testthat::expect_identical(oe_marks, c("bar", "rule", "tick", "line", "point"))
+
+  rob_spec <- by_id[["robustness_plot"]]$spec
+  rob_layers <- unclass(rob_spec$layer)
+  rob_marks <- vapply(rob_layers, function(ly) ly$mark$type, character(1L))
+  testthat::expect_false("text" %in% rob_marks)
+  rob_line <- rob_layers[[which(rob_marks == "line")[1L]]]
+  rob_vals <- rob_line$data$values
+  rob_concs <- if (is.data.frame(rob_vals)) as.numeric(rob_vals$concentration) else vapply(rob_vals, function(row) as.numeric(row$concentration), numeric(1L))
+  testthat::expect_equal(min(rob_concs), 1.0)
+  testthat::expect_equal(max(rob_concs), 101.0)
+  rob_pts <- rob_layers[[which(rob_marks == "point")[1L]]]
+  rob_dom <- unlist(rob_pts$encoding$color$scale$domain, use.names = FALSE)
+  testthat::expect_equal(length(rob_dom), 5L)
+  for (pfx in c("Max BF", "User prior", "Uniform", "Concentrated", "Ultraconcentrated")) {
+    testthat::expect_true(any(startsWith(rob_dom, pfx)), info = paste("Missing robustness legend:", pfx))
+  }
+
+  seq_spec <- by_id[["sequential_plot"]]$spec
+  testthat::expect_true(is.list(seq_spec$hconcat) && length(seq_spec$hconcat) == 2L)
+  seq_main <- seq_spec$hconcat[[1L]]
+  seq_ev   <- seq_spec$hconcat[[2L]]
+  seq_main_marks <- vapply(unclass(seq_main$layer), function(ly) ly$mark$type, character(1L))
+  testthat::expect_false("text" %in% seq_main_marks)
+  seq_line <- unclass(seq_main$layer)[[which(seq_main_marks == "line")[1L]]]
+  seq_dom <- unlist(seq_line$encoding$color$scale$domain, use.names = FALSE)
+  testthat::expect_identical(seq_dom, c("User prior", "Uniform prior", "Concentrated prior", "Ultraconcentrated prior"))
+  seq_ev_layers <- unclass(seq_ev$layer)
+  seq_ev_marks <- vapply(seq_ev_layers, function(ly) ly$mark$type, character(1L))
+  testthat::expect_true("text" %in% seq_ev_marks)
+  # Verify right-margin evidence labels are well-spaced vertically (>= 14px apart on 320px height)
+  ev_txt <- seq_ev_layers[[which(seq_ev_marks == "text")[1L]]]
+  ev_dom <- as.numeric(unlist(ev_txt$encoding$y$scale$domain))
+  ev_vals <- ev_txt$data$values
+  ev_ys  <- if (is.data.frame(ev_vals)) as.numeric(ev_vals$y) else vapply(ev_vals, function(row) as.numeric(row$y), numeric(1L))
+  if (length(ev_ys) >= 2L) {
+    ev_px <- 320.0 * (log10(ev_dom[2L]) - log10(ev_ys)) / (log10(ev_dom[2L]) - log10(ev_dom[1L]))
+    testthat::expect_gte(min(diff(sort(ev_px))), 13.9)
+  }
 })
 
 testthat::test_that("Layer 1.11: auditClassicalNumberBunching parity vs jfa::repeated_test", {
