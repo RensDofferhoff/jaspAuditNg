@@ -1251,6 +1251,75 @@ testthat::test_that("Regression: auditClassicalNumberBunching shares permutation
   }
 })
 
+testthat::test_that("Wave 4 P1: visual parity fixes across Audit plots (bunching, objectives, scatter, sequential, fairness, planning)", {
+  # 1. Bunching simulation: Observed label aligns inside the open plot area
+  p_sim_l <- unclass(jaspAuditNg:::.plot_number_bunching_sim(seq(3.8, 4.05, length.out = 100L), 3.41, x_label = "Entropy"))
+  testthat::expect_identical(p_sim_l$layer[[3L]]$mark$align, "left")
+  testthat::expect_gt(p_sim_l$layer[[3L]]$mark$dx, 0)
+  testthat::expect_lt(p_sim_l$layer[[3L]]$encoding$x$scale$domain[1L], 3.41)
+  p_sim_r <- unclass(jaspAuditNg:::.plot_number_bunching_sim(seq(1.0, 2.0, length.out = 100L), 3.5, x_label = "Average frequency"))
+  testthat::expect_identical(p_sim_r$layer[[3L]]$mark$align, "right")
+  testthat::expect_lt(p_sim_r$layer[[3L]]$mark$dx, 0)
+
+  # 2. Bunching values histogram: y headroom above tallest bar (count=8 -> >= 10)
+  p_hist <- unclass(jaspAuditNg:::.plot_number_bunching_values(c(14.95, 29.5, 42.25), c(8L, 7L, 6L), "Bunched Fee ($)", no_heads = 2L))
+  testthat::expect_gte(p_hist$layer[[1L]]$encoding$y$scale$domain[2L], 10.0)
+  testthat::expect_equal(p_hist$layer[[1L]]$encoding$y$axis$tickMinStep, 1L)
+
+  # 3. Evaluation objectives: x headroom for 15.00% & labelLimit >= 200
+  p_obj <- unclass(jaspAuditNg:::.plot_evaluation_objectives(0.0932, 0.1214, 0.0282, materiality = 0.15))
+  testthat::expect_gte(p_obj$layer[[1L]]$encoding$x$scale$domain[2L], 0.15 * 1.2)
+  testthat::expect_gte(p_obj$layer[[1L]]$encoding$y$axis$labelLimit, 200L)
+
+  # 4. Book vs Audit scatter: leader lines + vertically spaced labels near origin
+  bv <- c(180, 240, 290, 330, 810, 1090, 1630, 15000)
+  av <- c(54, 195, 190, 240, 874, 598, 816, 15000)
+  ids <- sprintf("INV-%04d", seq_along(bv))
+  p_sc <- unclass(jaspAuditNg:::.plot_book_audit_scatter(bv, av, item_ids = ids, show_correlation = TRUE, show_ids = TRUE))
+  sc_marks <- vapply(p_sc$layer, function(ly) ly$mark$type %||% as.character(ly$mark)[1L], character(1L))
+  testthat::expect_true("rule" %in% sc_marks)
+  id_ly <- Filter(function(ly) identical(ly$mark$type, "text") && identical(ly$encoding$text$field, "item_id"), p_sc$layer)
+  testthat::expect_gte(length(id_ly), 1L)
+  lys <- sort(unlist(lapply(id_ly, function(ly) ly$data$values$ly)))
+  testthat::expect_equal(length(lys), 7L)
+  testthat::expect_gte(min(diff(lys)), 0.05 * (15000 - 54))
+
+  # 5. Single-series Sequential BF: right-margin Jeffreys panel + clean H1/BF10 (zero \u208b)
+  p_sq <- unclass(jaspAuditNg:::.plot_sequential_bf(0:52, c(1.0, exp(seq(-0.3, 3.55, length.out = 52L))), bf_type = "BF10", hypothesis = "less"))
+  testthat::expect_true(!is.null(p_sq$vconcat) && length(p_sq$vconcat) == 2L)
+  body <- p_sq$vconcat[[2L]]
+  testthat::expect_true(!is.null(body$hconcat) && length(body$hconcat) == 2L)
+  main_marks <- vapply(body$hconcat[[1L]]$layer, function(ly) ly$mark$type %||% as.character(ly$mark)[1L], character(1L))
+  testthat::expect_false("text" %in% main_marks)
+  sq_json <- jsonlite::toJSON(p_sq, auto_unbox = TRUE)
+  testthat::expect_false(grepl("\u208b", sq_json, fixed = TRUE))
+
+  # 6. Fairness posterior: full prior support ([-6, 6] instead of truncated [-4.3, 2.4])
+  px <- seq(-10, 10, length.out = 500L)
+  py <- stats::dlogis(px, scale = 1.5)
+  fake_mf <- list(
+    unprivileged = c("Group A", "Group B"),
+    odds.ratio = list(
+      `Group A` = list(density = list(x = px, y = stats::dnorm(px, -1.2, 0.7), xmin = -4.3, xmax = 2.4, prior_x = px, prior_y = py)),
+      `Group B` = list(density = list(x = px, y = stats::dnorm(px, -0.6, 0.7), xmin = -3.8, xmax = 2.4, prior_x = px, prior_y = py))
+    )
+  )
+  p_fp <- unclass(jaspAuditNg:::.plot_fairness_posterior(fake_mf, privileged = "Group C"))
+  fp_xdom <- p_fp$layer[[2L]]$encoding$x$scale$domain
+  testthat::expect_lte(fp_xdom[1L], -5.0)
+  testthat::expect_gte(fp_xdom[2L], 5.0)
+
+  # 7. Planning sample size distributions & Bayesian prior/posterior [0, 1] x-range
+  p_dist <- unclass(jaspAuditNg:::.plot_sample_size_distributions(c("Poisson", "Binomial", "Hypergeometric"), c(60, 59, 57), c(0, 0, 0)))
+  testthat::expect_gte(p_dist$layer[[1L]]$encoding$x$scale$domain[2L], 60.0 * 1.15)
+
+  pr <- list(description = list(density = "gamma", alpha = 1.0, beta = 13.0), statistics = list(ub = 0.23))
+  po <- list(description = list(density = "gamma", alpha = 1.0, beta = 60.0), statistics = list(ub = 0.05), hypotheses = list(bf.h1 = 20.0))
+  p_pp <- unclass(jaspAuditNg:::.plot_audit_prior_posterior(pr, po, materiality = 0.05, show_posterior = TRUE, show_info = FALSE))
+  pp_xs <- p_pp$layer[[1L]]$data$values$x
+  testthat::expect_gte(max(pp_xs), 0.99)
+})
+
 testthat::test_that("Layer 3: Strict Node vega-lite@6.5.0 + vega.parse() compile gate on ALL emitted plots", {
   items <- .audit_emitted_plots$items
   testthat::expect_gt(length(items), 20L)
